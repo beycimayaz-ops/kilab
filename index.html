@@ -55,6 +55,16 @@
     .frame-foreign { box-shadow: 0 0 0 3px #ec4899, 0 0 18px rgba(236,72,153,0.55); }
     .frame-starweek { box-shadow: 0 0 0 3px #f97316, 0 0 20px rgba(249,115,22,0.7); }
     .frame-goldvoice { box-shadow: 0 0 0 3px #fbbf24, 0 0 22px rgba(251,191,36,0.65); }
+    @keyframes adminFlameGlow {
+      0%, 100% { box-shadow: 0 0 14px rgba(249,115,22,0.85), 0 0 28px rgba(239,68,68,0.6), inset 0 0 12px rgba(251,146,60,0.35); border-color: #fb923c; }
+      50% { box-shadow: 0 0 24px rgba(251,191,36,0.95), 0 0 42px rgba(249,115,22,0.85), inset 0 0 18px rgba(239,68,68,0.45); border-color: #fde047; }
+    }
+    .admin-flame-banner { animation: adminFlameGlow 1.1s ease-in-out infinite; background: linear-gradient(90deg, #1a0905, #2a0d05, #140808); }
+    @keyframes soundWaveBar {
+      0%, 100% { transform: scaleY(0.35); opacity: 0.65; }
+      50% { transform: scaleY(1); opacity: 1; }
+    }
+    .sound-bar { transform-origin: center; animation: soundWaveBar 0.9s ease-in-out infinite; }
   </style>
 </head>
 <body class="min-h-screen flex flex-col bg-kilab-bg text-slate-200">
@@ -393,6 +403,9 @@
       } catch (e) {}
     }
     let globalSyncWs = null;
+    if (location.protocol.startsWith('http')) {
+      fetch('/api/ice-servers').then(r => r.json()).then(d => { if (d && d.ok && d.iceServers) window.__kilabIceServers = d.iceServers; }).catch(() => {});
+    }
     function initGlobalSync() {
       if (!location.protocol.startsWith('http')) return;
       syncFromServer();
@@ -649,7 +662,7 @@
       startBackingTrack(song, startSec = 0) {
         this.stopBackingTrack();
         const ctx = this.ensureCtx(); if (!ctx) return;
-        const url = runtimeAudioUrls[song.id];
+        const url = (song && song.audioUrl) || runtimeAudioUrls[song.id];
         if (url) { this.audioEl = new Audio(url); this.audioEl.currentTime = startSec; this.audioEl.volume = this.musicVolume; this.audioEl.play().catch(() => {}); return; }
         this.musicGain = ctx.createGain(); this.musicGain.gain.value = this.musicVolume * 0.2; this.musicGain.connect(ctx.destination);
         const base = song.baseFreq || 261.63, ratios = [1, 1.25, 1.5, 1.125, 1.333, 1.5, 1.875, 1];
@@ -782,11 +795,14 @@
       },
       createPeer(remoteId) {
         if (this.peers[remoteId]) return this.peers[remoteId];
-        const pc = new RTCPeerConnection({ iceServers: [
+        const iceList = window.__kilabIceServers || [
           { urls: 'stun:stun.l.google.com:19302' },
           { urls: 'stun:stun1.l.google.com:19302' },
-          { urls: 'stun:stun2.l.google.com:19302' }
-        ] });
+          { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
+          { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
+          { urls: 'turns:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' }
+        ];
+        const pc = new RTCPeerConnection({ iceServers: iceList });
         if (this.localStream) {
           this.localStream.getTracks().forEach(t => pc.addTrack(t, this.localStream));
         } else if (pc.addTransceiver) {
@@ -804,13 +820,25 @@
             aud.id = 'rtc_audio_' + remoteId;
             aud.autoplay = true;
             aud.playsInline = true;
-            aud.className = 'hidden';
+            aud.setAttribute('playsinline', '');
+            aud.setAttribute('webkit-playsinline', '');
+            aud.muted = false;
+            aud.volume = 1.0;
+            aud.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;';
             document.body.appendChild(aud);
           }
-          aud.srcObject = e.streams[0];
+          aud.srcObject = (e.streams && e.streams[0]) ? e.streams[0] : new MediaStream([e.track]);
+          aud.play().catch(() => {});
         };
         this.peers[remoteId] = pc;
         return pc;
+      },
+      unlockAudio() {
+        try { AudioEngine.ensureCtx(); } catch (e) {}
+        document.querySelectorAll('audio[id^="rtc_audio_"]').forEach(a => {
+          a.muted = false; a.volume = 1.0;
+          a.play().catch(() => {});
+        });
       },
       sendSyncPlayback(songId, playing, currentTime = 0) {
         if (this.ws && this.ws.readyState === 1) {
@@ -1686,11 +1714,13 @@
       r.messages = r.messages || [];
       r.messages.push({ id: 'lj_' + liveJoinedAt, userId: me.id, isSystemEvent: true, text: `@${me.username} canlı yayına katıldı.`, time: 'Şimdi', createdAt: liveJoinedAt });
       if (me.isOfficialAdminAccount) {
+        r.adminBannerUntil = Date.now() + 10000;
         r.messages.push({ id: 'la_' + liveJoinedAt, userId: me.id, isSystemAdminNotice: true, text: '⬛✓ Resmi Admin Hesabı odaya geldi!', time: 'Şimdi', createdAt: liveJoinedAt });
+        setTimeout(() => { if (activeLiveRoomId === roomId) renderLiveRoomModal(); }, 10200);
       }
       saveState();
       const isSpeaker = me && (r.mic1UserId === me.id || r.mic2UserId === me.id);
-      activeLiveRoomId = roomId; WebRTCClient.joinRoom('live_' + roomId, isSpeaker); renderLiveRoomModal();
+      activeLiveRoomId = roomId; WebRTCClient.unlockAudio(); WebRTCClient.joinRoom('live_' + roomId, isSpeaker); renderLiveRoomModal();
     }
 
     function renameLiveRoom(rid) {
@@ -1791,21 +1821,44 @@
 
       openModal(`
         <div class="space-y-3.5">
-          <!-- Smule-inspired Clean Stage Header -->
-          <div class="bg-gradient-to-r from-[#0f172a] via-[#131b2e] to-[#1e1b4b] p-3.5 rounded-2xl border border-slate-400/20 flex justify-between items-center gap-2">
+          <!-- Mobile-Friendly Sound-Wave Stage Header -->
+          <div class="bg-gradient-to-r from-[#0a0f1d] via-[#151829] to-[#1b1226] p-3 rounded-2xl border border-orange-500/25 flex justify-between items-center gap-2">
             <div class="min-w-0">
               <div class="flex items-center gap-2">
-                <span class="px-2 py-0.5 rounded bg-orange-600 text-[10px] font-black text-white">CANLI</span>
-                <button onclick="openRoomParticipantsModal('live', '${r.id}')" class="text-[11px] text-orange-300 hover:underline font-semibold">👥 ${(r.activeParticipants || []).length} Odada ▾</button>
+                <span class="px-2 py-0.5 rounded-full bg-rose-600 text-[10px] font-black text-white flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-white animate-ping"></span> CANLI</span>
+                <button onclick="openRoomParticipantsModal('live', '${r.id}')" class="text-[11px] text-orange-300 hover:underline font-bold">👥 ${(r.activeParticipants || []).length} Odada ▾</button>
               </div>
-              <h2 class="text-base font-black truncate mt-0.5">${escapeHtml(r.title)}</h2>
+              <h2 class="text-sm sm:text-base font-black truncate mt-0.5">${escapeHtml(r.title)}</h2>
               <div class="text-[11px] text-slate-400">@${escapeHtml(getUser(r.hostId).username)}</div>
             </div>
-            <div class="flex items-center gap-1.5 shrink-0">
-              <button onclick="openShareInviteModal('live', '${r.id}')" class="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-[11px] font-bold" title="Mesajla Davet Et">📩 Davet</button>
-              <button onclick="openLiveInfoModal('${r.id}')" class="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-[11px] font-bold" title="Yayın Bilgisi">⋮ Bilgi</button>
-              <button onclick="closeLiveRoomModal()" class="p-1.5 rounded-full hover:bg-white/10"><i data-lucide="x" class="w-5 h-5"></i></button>
+            <div class="flex items-center gap-1 shrink-0">
+              <button onclick="openShareInviteModal('live', '${r.id}')" class="px-2 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-[11px] font-bold" title="Davet Et">📩</button>
+              <button onclick="openLiveInfoModal('${r.id}')" class="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-[11px] font-bold">⋮ Ayarlar</button>
+              <button onclick="closeLiveRoomModal()" class="px-2.5 py-1.5 rounded-xl bg-rose-600/80 hover:bg-rose-600 text-white text-[11px] font-bold">🚪 Ayrıl</button>
             </div>
+          </div>
+
+          ${r.adminBannerUntil && Date.now() < r.adminBannerUntil ? `
+            <div class="admin-flame-banner border-2 rounded-2xl px-3.5 py-2.5 text-xs font-black text-amber-200 flex items-center justify-center gap-2">
+              <span class="text-base">🔥</span>
+              <span class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-black border border-amber-300 text-white text-[10px]">✓</span>
+              <span>Resmi Admin Hesabı odaya geldi!</span>
+              <span class="text-base">🔥</span>
+            </div>
+          ` : ''}
+
+          <!-- Sound-Wave Music Equalizer Stage (Instead of Globe) -->
+          <div class="relative overflow-hidden rounded-3xl bg-gradient-to-b from-[#080c17] via-[#111426] to-[#0b0d14] border border-orange-500/20 p-4 flex flex-col items-center justify-center gap-3">
+            <div class="flex items-center justify-center gap-1.5 h-10">
+              <span class="w-1.5 h-4 rounded-full bg-orange-500 sound-bar" style="animation-delay:0.0s"></span>
+              <span class="w-1.5 h-8 rounded-full bg-amber-400 sound-bar" style="animation-delay:0.15s"></span>
+              <span class="w-1.5 h-6 rounded-full bg-rose-500 sound-bar" style="animation-delay:0.3s"></span>
+              <div class="w-12 h-12 mx-2 rounded-full bg-gradient-to-br from-orange-500 to-rose-600 flex items-center justify-center shadow-lg shadow-orange-500/30 border border-white/20 text-xl">🎵</div>
+              <span class="w-1.5 h-6 rounded-full bg-rose-500 sound-bar" style="animation-delay:0.45s"></span>
+              <span class="w-1.5 h-8 rounded-full bg-amber-400 sound-bar" style="animation-delay:0.6s"></span>
+              <span class="w-1.5 h-4 rounded-full bg-orange-500 sound-bar" style="animation-delay:0.75s"></span>
+            </div>
+            <div class="text-[11px] font-bold text-slate-300">${r.songId ? `🎶 ${escapeHtml(song.title)} — ${escapeHtml(song.artist)}` : '🎤 Serbest Sahne (Şarkı Seçilmedi)'}</div>
           </div>
 
           
@@ -1874,8 +1927,9 @@
               </div>
               <div class="flex flex-wrap gap-2 items-center">
                 <button onclick="liveSongSearch=''; openLiveSongBookModal('${r.id}');" class="flex-1 text-left bg-kilab-card border border-orange-500/40 rounded-lg px-3 py-1.5 text-xs font-bold text-slate-200 hover:border-orange-400">🔍 Şarkı Kitabı / Altyapı Ara</button>
-                <button onclick="startLiveKaraokePlayback('${r.id}', '${r.songId}')" class="px-3 py-1.5 rounded-lg orange-btn text-white font-bold">▶ Başlat</button>
-                <button onclick="stopLiveKaraokePlayback('${r.id}')" class="px-3 py-1.5 rounded-lg bg-slate-700 text-slate-200 font-bold">⏹ Durdur</button>
+                <button onclick="startLiveKaraokePlayback('${r.id}', '${r.songId}')" class="px-2.5 py-1.5 rounded-lg orange-btn text-white font-bold">▶ Başlat</button>
+                <button onclick="pauseLiveKaraokePlayback('${r.id}')" class="px-2.5 py-1.5 rounded-lg bg-amber-600/80 text-white font-bold">⏸ Durdur</button>
+                <button onclick="closeLiveSongPlayback('${r.id}')" class="px-2.5 py-1.5 rounded-lg bg-rose-600/80 text-white font-bold">⏹ Kapat</button>
               </div>
               <div id="liveLyricsBox" class="bg-kilab-card/90 rounded-xl p-3 max-h-36 overflow-y-auto text-xs text-slate-300 space-y-1.5 scroll-smooth select-none">
                 ${(song.lyrics && song.lyrics.length) ? song.lyrics.map((l, idx) => `<div id="liveLyr_${idx}" data-time="${l.time || idx * 4}" onclick="seekToLyricTime('${r.id}', ${l.time || idx * 4})" class="cursor-pointer hover:bg-white/5 px-2.5 py-1.5 rounded-lg transition ${idx === 0 ? 'text-orange-300 font-bold bg-orange-500/10' : ''}"><span class="text-orange-400 font-bold">[${l.part === 'both' ? 'Birlikte' : 'Part ' + l.part}]</span> ${escapeHtml(l.text)}</div>`).join('') : '<div class="text-slate-500">Sözler serbest sahne modunda.</div>'}
@@ -2125,11 +2179,13 @@
       v.messages = v.messages || [];
       v.messages.push({ id: 'vj_' + voiceJoinedAt, userId: me.id, isSystemEvent: true, text: `@${me.username} sesli sohbet odasına katıldı.`, time: 'Şimdi', createdAt: voiceJoinedAt });
       if (me.isOfficialAdminAccount) {
+        v.adminBannerUntil = Date.now() + 10000;
         v.messages.push({ id: 'va_' + voiceJoinedAt, userId: me.id, isSystemAdminNotice: true, text: '⬛✓ Resmi Admin Hesabı odaya geldi!', time: 'Şimdi', createdAt: voiceJoinedAt });
+        setTimeout(() => { if (activeVoiceRoomId === vid) renderVoiceRoomModal(); }, 10200);
       }
       saveState();
       const isSeated = me && (v.seats || []).includes(me.id);
-      activeVoiceRoomId = vid; WebRTCClient.joinRoom('voice_' + vid, isSeated); renderVoiceRoomModal();
+      activeVoiceRoomId = vid; WebRTCClient.unlockAudio(); WebRTCClient.joinRoom('voice_' + vid, isSeated); renderVoiceRoomModal();
     }
 
     function toggleVoiceSelfMute(vid) {
@@ -2178,6 +2234,25 @@
       voiceJoinedAt = 0; activeVoiceRoomId = null; WebRTCClient.disableMic(); WebRTCClient.leaveRoom(); closeModal();
     }
 
+    function openVoiceInfoModal(vid) {
+      const v = state.voiceRooms.find(x => x.id === vid), me = getCurrentUser();
+      if (!v || !me) return;
+      const isOwner = v.ownerId === me.id, isMod = isOwner || (v.moderators || []).includes(me.id);
+      if (!isMod) return;
+      activeSubModal = 'voice_info';
+      openModal(`
+        <div class="space-y-4">
+          <div class="flex justify-between items-center"><h3 class="text-base font-black">⚙️ Sesli Oda Ayarları</h3><button onclick="activeSubModal=null; renderVoiceRoomModal();" class="px-3 py-1 rounded-lg bg-kilab-surface text-xs font-bold">← Odaya Dön</button></div>
+          ${isOwner ? `<div class="flex gap-2 text-xs"><input id="renameVoiceIn" type="text" value="${escapeHtml(v.title)}" class="flex-1 bg-kilab-surface border border-kilab-border rounded-lg px-2.5 py-2" /><button onclick="renameVoiceRoom('${v.id}'); activeSubModal=null; renderVoiceRoomModal();" class="px-3 py-2 rounded-lg orange-btn text-white font-bold">Adı Değiştir</button></div>` : ''}
+          <div class="flex flex-wrap gap-2 text-xs">
+            <button onclick="const rm=state.voiceRooms.find(x=>x.id==='${v.id}'); rm.isLocked=!rm.isLocked; saveState(); openVoiceInfoModal('${v.id}');" class="px-3 py-2 rounded-lg ${v.isLocked ? 'bg-rose-600 text-white' : 'bg-slate-700 text-slate-200'} font-bold">${v.isLocked ? '🔒 Oda Kilitli (Aç)' : '🔓 Odayı Kilitle'}</button>
+            <button onclick="const rm=state.voiceRooms.find(x=>x.id==='${v.id}'); rm.isHidden=!rm.isHidden; saveState(); openVoiceInfoModal('${v.id}');" class="px-3 py-2 rounded-lg ${v.isHidden ? 'bg-amber-600 text-white' : 'bg-slate-700 text-slate-200'} font-bold">${v.isHidden ? '🙈 Oda Gizli (Göster)' : '👁️ Odayı Gizle'}</button>
+            <button onclick="openReportTargetModal('Sesli Oda', '${v.id}')" class="px-3 py-2 rounded-lg bg-white/10 text-rose-300 font-bold">🚩 Şikayet Et</button>
+          </div>
+          ${isOwner ? `<button onclick="activeSubModal=null; closeVoiceRoomPermanent('${v.id}')" class="w-full py-2.5 rounded-xl bg-rose-600 text-white text-xs font-bold">🗑️ Odayı Kalıcı Olarak Sil / Kapat</button>` : ''}
+        </div>
+      `);
+    }
     function renderVoiceRoomModal() {
       const v = state.voiceRooms.find(x => x.id === activeVoiceRoomId); if (!v) return;
       const me = getCurrentUser();
@@ -2201,20 +2276,18 @@
             <div class="flex flex-wrap items-center gap-1.5">
               ${isSeated ? `<button onclick="toggleVoiceSelfMute('${v.id}')" class="px-2.5 py-1.5 rounded-xl border text-[11px] font-bold ${isSelfMuted ? 'bg-rose-500/20 border-rose-400 text-rose-300' : 'bg-emerald-500/20 border-emerald-400 text-emerald-300'}">${isSelfMuted ? '🔇 Mik Kapalı' : '🎙️ Mik Açık'}</button>` : ''}
               <button onclick="toggleRoomMonitor('voice')" class="px-2.5 py-1.5 rounded-xl border text-[11px] font-bold ${AudioEngine.monitorEnabled ? 'bg-orange-500/20 border-orange-400 text-orange-300' : 'bg-kilab-surface border-kilab-border text-slate-300'}">🎧 Geri Besleme: ${AudioEngine.monitorEnabled ? 'AÇIK' : 'KAPALI'}</button>
-              <button onclick="openShareInviteModal('voice', '${v.id}')" class="px-2.5 py-1.5 rounded-xl bg-white/10 text-[11px] font-bold">📩 Davet Et</button>
-              <button onclick="openReportTargetModal('Sesli Oda', '${v.id}')" class="px-2.5 py-1.5 rounded-xl bg-white/10 text-rose-300 text-[11px] font-bold">🚩 Şikayet</button>
-              ${isOwner ? `<button onclick="closeVoiceRoomPermanent('${v.id}')" class="px-2.5 py-1.5 rounded-xl bg-rose-600 text-white text-[11px] font-bold">Odayı Sil</button>` : ''}
-              <button onclick="closeVoiceRoomModal()" class="p-1.5 rounded-full hover:bg-white/10"><i data-lucide="x" class="w-5 h-5"></i></button>
+              <button onclick="openShareInviteModal('voice', '${v.id}')" class="px-2.5 py-1.5 rounded-xl bg-white/10 text-[11px] font-bold">📩 Davet</button>
+              ${isMod ? `<button onclick="openVoiceInfoModal('${v.id}')" class="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-[11px] font-bold">⋮ Oda Ayarları</button>` : `<button onclick="openReportTargetModal('Sesli Oda', '${v.id}')" class="px-2.5 py-1.5 rounded-xl bg-white/10 text-rose-300 text-[11px] font-bold">🚩 Şikayet</button>`}
+              <button onclick="closeVoiceRoomModal()" class="px-2.5 py-1.5 rounded-xl bg-rose-600/80 hover:bg-rose-600 text-white text-[11px] font-bold">🚪 Ayrıl</button>
             </div>
           </div>
 
-          ${v.officialAdminNotice ? `<div class="bg-black border border-slate-300/60 rounded-xl p-2.5 text-xs font-bold text-slate-100 flex items-center gap-2"><span class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-black border border-slate-200 text-white text-[10px]">✓</span> ${escapeHtml(v.officialAdminNotice)}</div>` : ''}
-
-          ${isMod ? `
-            <div class="bg-kilab-surface p-3 rounded-xl border border-kilab-border flex flex-wrap gap-2 items-center text-xs">
-              ${isOwner ? `<input id="renameVoiceIn" type="text" value="${escapeHtml(v.title)}" class="flex-1 bg-kilab-card border border-kilab-border rounded-lg px-2.5 py-1.5" /><button onclick="renameVoiceRoom('${v.id}')" class="px-3 py-1.5 rounded-lg orange-btn text-white font-bold">Adı Değiştir</button>` : ''}
-              <button onclick="const rm=state.voiceRooms.find(x=>x.id==='${v.id}'); rm.isLocked=!rm.isLocked; saveState(); renderVoiceRoomModal();" class="px-2.5 py-1.5 rounded-lg ${v.isLocked ? 'bg-rose-600 text-white' : 'bg-slate-700 text-slate-200'} font-bold">${v.isLocked ? '🔒 Kilitli' : '🔓 Kilitle'}</button>
-              <button onclick="const rm=state.voiceRooms.find(x=>x.id==='${v.id}'); rm.isHidden=!rm.isHidden; saveState(); renderVoiceRoomModal();" class="px-2.5 py-1.5 rounded-lg ${v.isHidden ? 'bg-amber-600 text-white' : 'bg-slate-700 text-slate-200'} font-bold">${v.isHidden ? '🙈 Gizli' : '👁️ Gizle'}</button>
+          ${v.adminBannerUntil && Date.now() < v.adminBannerUntil ? `
+            <div class="admin-flame-banner border-2 rounded-2xl px-3.5 py-2.5 text-xs font-black text-amber-200 flex items-center justify-center gap-2">
+              <span class="text-base">🔥</span>
+              <span class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-black border border-amber-300 text-white text-[10px]">✓</span>
+              <span>Resmi Admin Hesabı odaya geldi!</span>
+              <span class="text-base">🔥</span>
             </div>
           ` : ''}
 
@@ -2258,7 +2331,7 @@
 
           <!-- Text Chat -->
           <div class="bg-kilab-surface rounded-xl p-3 border border-kilab-border space-y-2">
-            <div id="voiceChatBox" class="h-28 overflow-y-auto space-y-1 text-xs">${(v.messages||[]).filter(m => !isBlocked(m.userId)).map(m => `<div><strong class="text-orange-400">${escapeHtml(getUser(m.userId).displayName)}:</strong> ${escapeHtml(m.text)}</div>`).join('')}</div>
+            <div id="voiceChatBox" class="h-28 overflow-y-auto space-y-1 text-xs">${(v.messages||[]).filter(m => !isBlocked(m.userId) && (!voiceJoinedAt || (m.createdAt || 0) >= voiceJoinedAt)).map(m => m.isSystemAdminNotice ? `<div class="text-amber-300 font-bold">⬛✓ ${escapeHtml(m.text)}</div>` : (m.isSystemEvent ? `<div class="text-slate-400 italic">${escapeHtml(m.text)}</div>` : `<div><strong class="text-orange-400">${escapeHtml(getUser(m.userId).displayName)}:</strong> ${escapeHtml(m.text)}</div>`)).join('')}</div>
             <div class="flex gap-2">
               <input id="voiceChatIn" type="text" placeholder="Sesli oda sohbetine yaz..." class="flex-1 bg-kilab-card border border-kilab-border rounded-lg px-3 py-1.5 text-xs" />
               <button id="voiceChatSend" class="px-3.5 py-1.5 rounded-lg orange-btn text-xs font-bold text-white">Gönder</button>
@@ -2380,14 +2453,22 @@
       liveElapsedSec = Math.max(0, liveElapsedSec + deltaSec);
       startLiveKaraokePlayback(rid, r.songId, liveElapsedSec);
     }
-    function stopLiveKaraokePlayback(rid) {
+    function pauseLiveKaraokePlayback(rid) {
+      AudioEngine.stopBackingTrack();
+      if (liveLyricsTimer) { clearInterval(liveLyricsTimer); liveLyricsTimer = null; }
+      const r = rid ? state.liveRooms.find(x => x.id === rid) : null;
+      if (r) { r.isPlaying = false; r.currentTime = liveElapsedSec; WebRTCClient.sendSyncPlayback(r.songId, false, liveElapsedSec); saveState(); }
+      showToast('Altyapı duraklatıldı.', 'info');
+    }
+    function closeLiveSongPlayback(rid) {
       AudioEngine.stopBackingTrack();
       if (liveLyricsTimer) { clearInterval(liveLyricsTimer); liveLyricsTimer = null; }
       liveElapsedSec = 0;
       const r = rid ? state.liveRooms.find(x => x.id === rid) : null;
-      if (r) { r.isPlaying = false; r.currentTime = 0; WebRTCClient.sendSyncPlayback(r.songId, false, 0); saveState(); }
-      showToast('Altyapı durduruldu ve kapatıldı.', 'info');
+      if (r) { r.isPlaying = false; r.currentTime = 0; r.songId = null; WebRTCClient.sendSyncPlayback(null, false, 0); saveState(); renderLiveRoomModal(); }
+      showToast('Şarkı kapatıldı.', 'info');
     }
+    function stopLiveKaraokePlayback(rid) { closeLiveSongPlayback(rid); }
     function inviteMic2(rid, targetUid) {
       const r = state.liveRooms.find(x => x.id === rid), me = getCurrentUser();
       if (!r || !me || !targetUid) return;
@@ -2710,7 +2791,25 @@
         </div>
       `;
       if (!uploadDraft.syncedLines.length) prepareSyncLines(); else renderSyncLinesList();
-      document.getElementById('uploadAudioInput').onchange = (e) => { const f = e.target.files[0]; if (f) { uploadDraft.audioUrl = URL.createObjectURL(f); uploadDraft.audioName = f.name; document.getElementById('uploadAudioStatus').textContent = '✓ ' + f.name; } };
+      document.getElementById('uploadAudioInput').onchange = (e) => {
+        const f = e.target.files[0]; if (!f) return;
+        uploadDraft.audioUrl = URL.createObjectURL(f); uploadDraft.audioName = f.name;
+        document.getElementById('uploadAudioStatus').textContent = '⏳ Yükleniyor: ' + f.name;
+        if (location.protocol.startsWith('http') && f.size <= 15 * 1024 * 1024) {
+          const rd = new FileReader();
+          rd.onload = async () => {
+            try {
+              const res = await fetch('/api/audio/upload', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dataUrl: rd.result, fileName: f.name }) });
+              const d = await res.json();
+              if (res.ok && d.ok && d.url) { uploadDraft.serverAudioUrl = d.url; document.getElementById('uploadAudioStatus').textContent = '✓ Buluta Yüklendi: ' + f.name; return; }
+            } catch (err) {}
+            document.getElementById('uploadAudioStatus').textContent = '✓ ' + f.name;
+          };
+          rd.readAsDataURL(f);
+        } else {
+          document.getElementById('uploadAudioStatus').textContent = '✓ ' + f.name;
+        }
+      };
       document.getElementById('uploadDemoAudioBtn').onclick = () => { uploadDraft.audioUrl = 'DEMO'; uploadDraft.audioName = 'Ornek_Altyapi.mp3'; document.getElementById('uploadAudioStatus').textContent = '✓ Örnek Altyapı'; };
       document.getElementById('prepareSyncBtn').onclick = () => { uploadDraft.rawLyrics = document.getElementById('uploadLyricsTextarea').value; prepareSyncLines(); };
       document.getElementById('syncStartStopBtn').onclick = toggleSyncPlayback;
@@ -2746,7 +2845,7 @@
       const language = (document.getElementById('uploadLangSelect') && document.getElementById('uploadLangSelect').value) || 'Türkçe';
       const realDur = (uploadDraft.audioEl && uploadDraft.audioEl.duration && isFinite(uploadDraft.audioEl.duration)) ? Math.round(uploadDraft.audioEl.duration) : (uploadDraft.duration || 180);
       const stampedLyrics = (uploadDraft.syncedLines || []).filter(l => l.time !== null).map(l => ({ time: l.time, part: l.part || '1', text: l.text }));
-      state.songs.unshift({ id: nid, title, artist, genre, language, duration: realDur, bpm: 105, baseFreq: 261.63, uploadedBy: me.id, lyrics: stampedLyrics });
+      state.songs.unshift({ id: nid, title, artist, genre, language, duration: realDur, bpm: 105, baseFreq: 261.63, audioUrl: uploadDraft.serverAudioUrl || null, uploadedBy: me.id, lyrics: stampedLyrics });
       saveState(); showToast('Şarkı kataloğa eklendi!', 'success'); switchTab('catalog');
     }
 
@@ -3312,7 +3411,30 @@
       openModal(`<div class="space-y-3"><h3 class="font-black">${escapeHtml(getUser(uid).displayName)}</h3><p class="text-[11px] text-slate-400">Engellediğinde bu kişiye dair profil, yayın, oda ve yorumları görmezsin; ancak birlikte yaptığınız düet kayıtları otomatik silinmez.</p><button onclick="const m=getCurrentUser(); if(m&&!m.blockedUsers.includes('${uid}')) m.blockedUsers.push('${uid}'); saveState(); closeModal(); showToast('Kullanıcı engellendi — Ortak düetler korundu','info'); renderApp();" class="w-full py-2.5 rounded-xl bg-rose-500/20 text-rose-300 text-xs font-bold">🚫 Profili Engelle</button><button onclick="openReportTargetModal('Kullanıcı', '${uid}')" class="w-full py-2.5 rounded-xl bg-kilab-surface border border-kilab-border text-xs font-bold">🚩 Şikayet Et</button></div>`);
     }
     function openReportTargetModal(type, tid) {
-      openModal(`<div class="space-y-3"><h3 class="font-black">Şikayet & Feedback / İstek</h3><input id="repR" placeholder="Konu / Sebep" class="w-full bg-kilab-surface border border-kilab-border rounded-xl px-3 py-2 text-xs"/><textarea id="repD" rows="3" placeholder="Detay yazın..." class="w-full bg-kilab-surface border border-kilab-border rounded-xl px-3 py-2 text-xs"></textarea><button onclick="const m=getCurrentUser(),r=document.getElementById('repR').value.trim(),d=document.getElementById('repD').value.trim(); if(r){ const rid=m?m.id:'misafir'; const nowStr=new Date().toLocaleString('tr-TR'); const existing=(state.reports||[]).find(x=>x.reporterId===rid && x.targetType==='${type}' && String(x.targetId||'')===String('${tid}') && x.status!=='Çözüldü' && x.status!=='Kapatıldı'); if(existing){ existing.thread=existing.thread||[{sender:'user',text:(existing.reason?existing.reason+': ':'')+(existing.detail||''),time:existing.createdAt||nowStr}]; existing.thread.push({sender:'user',text:r+(d?' — '+d:''),time:nowStr}); existing.detail=(existing.detail?existing.detail+'\n':'')+r+(d?': '+d:''); existing.updatedAt=nowStr; existing.status='Bekliyor'; } else { state.reports.unshift({id:'rep'+Date.now(),reporterId:rid,targetType:'${type}',targetId:'${tid}',reason:r,detail:d,status:'Bekliyor',createdAt:nowStr,thread:[{sender:'user',text:r+(d?' — '+d:''),time:nowStr}]}); } saveState(); closeModal(); showToast('Feedback’iniz gönderildi, 72 saat içerisinde dönüş sağlanacaktır.','success'); }" class="w-full py-2.5 rounded-xl orange-btn text-xs font-bold text-white">Gönder</button></div>`);
+      openModal(`<div class="space-y-3"><div class="flex justify-between items-center"><h3 class="font-black">Şikayet & Feedback / İstek</h3><button onclick="closeModal()" class="p-1.5 rounded-full hover:bg-white/10"><i data-lucide="x" class="w-5 h-5"></i></button></div><input id="repR" placeholder="Konu / Sebep *" class="w-full bg-kilab-surface border border-kilab-border rounded-xl px-3 py-2 text-xs"/><textarea id="repD" rows="3" placeholder="Detay yazın *" class="w-full bg-kilab-surface border border-kilab-border rounded-xl px-3 py-2 text-xs"></textarea><button id="repSubmitBtn" class="w-full py-2.5 rounded-xl orange-btn text-xs font-bold text-white">Gönder</button></div>`);
+      lucide.createIcons();
+      document.getElementById('repSubmitBtn').onclick = async () => {
+        const m = getCurrentUser();
+        const r = document.getElementById('repR').value.trim();
+        const d = document.getElementById('repD').value.trim();
+        if (!r && !d) { showToast('Lütfen konu veya detay yazın!', 'error'); return; }
+        const rid = m ? m.id : 'misafir';
+        const finalR = r || d.slice(0, 45);
+        if (location.protocol.startsWith('http')) {
+          try {
+            const res = await fetch('/api/reports', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ reporterId: rid, targetType: type, targetId: tid, reason: finalR, detail: d })
+            });
+            if (res.ok) { closeModal(); await syncFromServer(); showToast('Gönderiniz iletildi, 72 saat içinde dönüş sağlanacaktır.', 'success'); return; }
+          } catch (e) {}
+        }
+        const nowStr = new Date().toLocaleString('tr-TR');
+        state.reports = state.reports || [];
+        state.reports.unshift({ id: 'rep' + Date.now(), reporterId: rid, targetType: type, targetId: tid, reason: finalR, detail: d, status: 'Bekliyor', createdAt: nowStr, thread: [{ sender: 'user', text: finalR + (d ? ' — ' + d : ''), time: nowStr }] });
+        saveState(); closeModal(); showToast('Gönderiniz iletildi, 72 saat içinde dönüş sağlanacaktır.', 'success');
+      };
     }
 
     function openGuestSupportModal() {

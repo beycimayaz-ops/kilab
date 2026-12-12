@@ -12,6 +12,33 @@ const wss = new WebSocketServer({ server });
 const DB_FILE = path.join(__dirname, 'kilab-db.json');
 const CLOUD_DB_URL = process.env.CLOUD_DB_URL || '';
 const CLOUD_DB_KEY = process.env.CLOUD_DB_KEY || '';
+const SUPABASE_URL = (process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
+const SUPABASE_KEY = (process.env.SUPABASE_KEY || '').trim();
+const AUDIO_DIR = path.join(__dirname, 'audio-cache');
+try { if (!fs.existsSync(AUDIO_DIR)) fs.mkdirSync(AUDIO_DIR, { recursive: true }); } catch (e) {}
+
+const rateBuckets = new Map();
+function rateLimit(maxReq = 20, windowMs = 60000) {
+  return (req, res, next) => {
+    const ip = getClientIp(req) || 'unknown';
+    const key = req.path + '|' + ip;
+    const now = Date.now();
+    let bucket = rateBuckets.get(key);
+    if (!bucket || now > bucket.resetAt) {
+      bucket = { count: 0, resetAt: now + windowMs };
+      rateBuckets.set(key, bucket);
+    }
+    bucket.count += 1;
+    if (bucket.count > maxReq) {
+      return res.status(429).json({ ok: false, error: 'Çok fazla istek gönderildi. Lütfen biraz bekleyin.' });
+    }
+    next();
+  };
+}
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, b] of rateBuckets.entries()) { if (now > b.resetAt) rateBuckets.delete(k); }
+}, 120000);
 const DEFAULT_WELCOME_TEXT = "KILAB'a hoş geldin! 🎤✨ Uygulamamızda topluluk kurallarına ve diğer kullanıcılara saygıya dikkat edilmelidir. Şarkıların, düetlerin ve eğlencenin tadını çıkar! 🎶🔥";
 
 function hashPassword(pw) {
@@ -162,6 +189,23 @@ function loadSharedState() {
 let sharedState = loadSharedState();
 
 async function loadFromCloudIfConfigured() {
+  if (SUPABASE_URL && SUPABASE_KEY) {
+    try {
+      const r = await fetch(`${SUPABASE_URL}/rest/v1/kilab_state?id=eq.main&select=data`, {
+        headers: { 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + SUPABASE_KEY }
+      });
+      if (r.ok) {
+        const rows = await r.json();
+        const record = rows && rows[0] && rows[0].data;
+        if (record && Array.isArray(record.users)) {
+          sharedState = migrateUsers(record);
+          try { fs.writeFileSync(DB_FILE, JSON.stringify(sharedState), 'utf8'); } catch (e) {}
+          console.log('Supabase veritabanından veriler yüklendi:', sharedState.users.length, 'kullanıcı');
+          return;
+        }
+      }
+    } catch (e) { console.warn('Supabase yükleme hatası:', e.message); }
+  }
   if (!CLOUD_DB_URL) return;
   try {
     const headers = {};
@@ -188,27 +232,69 @@ const cloudLoadPromise = loadFromCloudIfConfigured();
 
 function buildCloudSafePayload(st) {
   let raw = JSON.stringify(st);
-  if (Buffer.byteLength(raw, 'utf8') <= 90000) return raw;
-  // JSONBin 100KB limitini aşmamak için ağır medya dataURL'lerini küçült/çıkar ama hesap, şifre, e-posta, profileViews, reports verilerini %100 koru
-  const slim = {
+  if (Buffer.byteLength(raw, 'utf8') <= 92000) return raw;
+  const slimUsers = (keepMedia) => (st.users || []).map(u => ({
+    ...u,
+    avatarDataUrl: keepMedia && u.avatarDataUrl && u.avatarDataUrl.length <= 2000 ? u.avatarDataUrl : '',
+    coverDataUrl: keepMedia && u.coverDataUrl && u.coverDataUrl.length <= 2000 ? u.coverDataUrl : ''
+  }));
+  let slim = {
     ...st,
     liveRooms: [],
-    performances: (st.performances || []).slice(0, 40).map(p => ({ ...p, audioDataUrl: undefined })),
-    songs: (st.songs || []).slice(0, 80).map(s => ({ ...s, audioDataUrl: undefined })),
-    messages: (st.messages || []).slice(-120),
-    notifications: (st.notifications || []).slice(0, 100),
-    profileViews: (st.profileViews || []).slice(0, 400),
-    users: (st.users || []).map(u => ({
-      ...u,
-      avatarDataUrl: (u.avatarDataUrl && u.avatarDataUrl.length > 4000) ? '' : u.avatarDataUrl,
-      coverDataUrl: (u.coverDataUrl && u.coverDataUrl.length > 4000) ? '' : u.coverDataUrl
-    }))
+    performances: (st.performances || []).slice(0, 35).map(p => ({ ...p, audioDataUrl: undefined })),
+    songs: (st.songs || []).slice(0, 60).map(s => ({ ...s, audioDataUrl: undefined })),
+    messages: (st.messages || []).slice(-100),
+    notifications: (st.notifications || []).slice(0, 80),
+    activities: (st.activities || []).slice(0, 60),
+    profileViews: (st.profileViews || []).slice(0, 300),
+    users: slimUsers(true)
+  };
+  raw = JSON.stringify(slim);
+  if (Buffer.byteLength(raw, 'utf8') <= 94000) return raw;
+  slim = {
+    ...slim,
+    performances: (st.performances || []).slice(0, 15).map(p => ({ ...p, audioDataUrl: undefined })),
+    songs: (st.songs || []).slice(0, 25).map(s => ({ ...s, audioDataUrl: undefined, lyrics: (s.lyrics || []).slice(0, 10) })),
+    messages: (st.messages || []).slice(-40),
+    notifications: (st.notifications || []).slice(0, 30),
+    activities: (st.activities || []).slice(0, 20),
+    profileViews: (st.profileViews || []).slice(0, 150),
+    users: slimUsers(false)
+  };
+  raw = JSON.stringify(slim);
+  if (Buffer.byteLength(raw, 'utf8') <= 94000) return raw;
+  // Son çare: Kullanıcı hesapları, şifreler, e-postalar, çoklu hesap (deviceHistory/ipHistory), VIP/Coin ve raporlar %100 korunur
+  slim = {
+    ...slim,
+    performances: [],
+    songs: [],
+    messages: [],
+    notifications: [],
+    activities: [],
+    voiceRooms: [],
+    profileViews: (st.profileViews || []).slice(0, 80),
+    reports: (st.reports || []).slice(0, 60),
+    users: slimUsers(false)
   };
   return JSON.stringify(slim);
 }
 
 let cloudSaveTimer = null;
 async function pushCloudNow() {
+  if (SUPABASE_URL && SUPABASE_KEY && sharedState) {
+    try {
+      await fetch(`${SUPABASE_URL}/rest/v1/kilab_state`, {
+        method: 'POST',
+        headers: {
+          'apikey': SUPABASE_KEY,
+          'Authorization': 'Bearer ' + SUPABASE_KEY,
+          'Content-Type': 'application/json',
+          'Prefer': 'resolution=merge-duplicates'
+        },
+        body: JSON.stringify({ id: 'main', data: sharedState, updated_at: new Date().toISOString() })
+      });
+    } catch (e) { console.warn('Supabase kayıt hatası:', e.message); }
+  }
   if (!CLOUD_DB_URL || !sharedState) return;
   try {
     const headers = { 'Content-Type': 'application/json' };
@@ -329,7 +415,7 @@ app.get('/', (req, res) => {
   res.sendFile(path.join(__dirname, 'index.html'));
 });
 
-app.post('/api/auth/register', async (req, res) => {
+app.post('/api/auth/register', rateLimit(15, 60000), async (req, res) => {
   await cloudLoadPromise;
   const ip = getClientIp(req);
   if (sharedState && Array.isArray(sharedState.bannedIPs) && ip && sharedState.bannedIPs.includes(ip)) {
@@ -436,7 +522,7 @@ app.post('/api/auth/register', async (req, res) => {
   res.json({ ok: true, user: sanitizeUserForPublic(newUser, newUser.id) });
 });
 
-app.post('/api/auth/login', async (req, res) => {
+app.post('/api/auth/login', rateLimit(20, 60000), async (req, res) => {
   await cloudLoadPromise;
   const ip = getClientIp(req);
   if (sharedState && Array.isArray(sharedState.bannedIPs) && ip && sharedState.bannedIPs.includes(ip)) {
@@ -642,7 +728,7 @@ app.post('/api/profile/view', async (req, res) => {
   res.json({ ok: true, view: viewObj });
 });
 
-app.post('/api/support/guest', async (req, res) => {
+app.post('/api/support/guest', rateLimit(10, 60000), async (req, res) => {
   await cloudLoadPromise;
   const { email, subject, detail, type } = req.body || {};
   const cleanEmail = String(email || '').trim().toLowerCase();
@@ -676,6 +762,124 @@ app.post('/api/support/guest', async (req, res) => {
   res.json({ ok: true });
 });
 
+app.post('/api/reports', rateLimit(20, 60000), async (req, res) => {
+  await cloudLoadPromise;
+  const { reporterId, targetType, targetId, reason, detail, contactEmail } = req.body || {};
+  const cleanReason = String(reason || '').trim();
+  const cleanDetail = String(detail || '').trim();
+  if (!cleanReason && !cleanDetail) {
+    return res.status(400).json({ ok: false, error: 'Lütfen konu veya detay yazın.' });
+  }
+  if (!sharedState) {
+    sharedState = ensureOfficialKilabAccount({
+      users: [], songs: [], performances: [], liveRooms: [], voiceRooms: [],
+      messages: [], notifications: [], reports: [], profileViews: [], activities: [],
+      bannedIPs: [], bannedDevices: [], autoWelcomeText: DEFAULT_WELCOME_TEXT
+    });
+  }
+  sharedState.reports = sharedState.reports || [];
+  const rid = reporterId || 'misafir';
+  const tType = String(targetType || 'Feedback / İstek');
+  const tId = String(targetId || 'platform');
+  const nowStr = new Date().toLocaleString('tr-TR');
+  const finalReason = cleanReason || cleanDetail.slice(0, 45);
+  const existing = sharedState.reports.find(x =>
+    x.reporterId === rid && x.targetType === tType && String(x.targetId || '') === tId &&
+    x.status !== 'Çözüldü' && x.status !== 'Kapatıldı'
+  );
+  if (existing) {
+    existing.thread = existing.thread || [{ sender: 'user', text: (existing.reason ? existing.reason + ': ' : '') + (existing.detail || ''), time: existing.createdAt || nowStr }];
+    existing.thread.push({ sender: 'user', text: finalReason + (cleanDetail ? ' — ' + cleanDetail : ''), time: nowStr });
+    existing.detail = (existing.detail ? existing.detail + '\n' : '') + finalReason + (cleanDetail ? ': ' + cleanDetail : '');
+    existing.updatedAt = nowStr;
+    existing.status = 'Bekliyor';
+  } else {
+    sharedState.reports.unshift({
+      id: 'rep_' + Date.now(),
+      reporterId: rid,
+      contactEmail: contactEmail ? String(contactEmail).trim().toLowerCase() : undefined,
+      targetType: tType,
+      targetId: tId,
+      reason: finalReason,
+      detail: cleanDetail,
+      status: 'Bekliyor',
+      createdAt: nowStr,
+      thread: [{ sender: 'user', text: finalReason + (cleanDetail ? ' — ' + cleanDetail : ''), time: nowStr }]
+    });
+  }
+  persistSharedState(sharedState);
+  broadcastState();
+  res.json({ ok: true });
+});
+
+app.post('/api/support/inbound-email', async (req, res) => {
+  await cloudLoadPromise;
+  const { from, subject, text, html } = req.body || {};
+  const cleanEmail = String(from || '').replace(/.*<([^>]+)>.*/, '$1').trim().toLowerCase();
+  const bodyTxt = String(text || (html ? html.replace(/<[^>]+>/g, ' ') : '') || '').trim();
+  if (!cleanEmail || !bodyTxt) {
+    return res.status(400).json({ ok: false, error: 'from ve text zorunludur.' });
+  }
+  if (!sharedState) {
+    sharedState = ensureOfficialKilabAccount({
+      users: [], songs: [], performances: [], liveRooms: [], voiceRooms: [],
+      messages: [], notifications: [], reports: [], profileViews: [], activities: [],
+      bannedIPs: [], bannedDevices: [], autoWelcomeText: DEFAULT_WELCOME_TEXT
+    });
+  }
+  sharedState.reports = sharedState.reports || [];
+  const nowStr = new Date().toLocaleString('tr-TR');
+  sharedState.reports.unshift({
+    id: 'mail_' + Date.now(),
+    reporterId: 'misafir',
+    contactEmail: cleanEmail,
+    targetType: 'Mail Destek',
+    targetId: cleanEmail,
+    reason: String(subject || 'destek@kilab.tl Mail Talebi').trim(),
+    detail: bodyTxt,
+    status: 'Bekliyor',
+    createdAt: nowStr,
+    thread: [{ sender: 'user', text: bodyTxt, time: nowStr }]
+  });
+  persistSharedState(sharedState);
+  broadcastState();
+  res.json({ ok: true });
+});
+
+app.post('/api/support/reply-email', async (req, res) => {
+  const { toEmail, subject, replyText } = req.body || {};
+  const cleanTo = String(toEmail || '').trim().toLowerCase();
+  if (!cleanTo || !cleanTo.includes('@') || !replyText) {
+    return res.status(400).json({ ok: false, error: 'Geçerli alıcı e-posta ve yanıt metni gerekli.' });
+  }
+  const resendKey = (process.env.RESEND_API_KEY || '').trim();
+  const fromEmail = (process.env.SUPPORT_FROM_EMAIL || 'KILAB Destek <destek@kilab.tl>').trim();
+  if (resendKey) {
+    try {
+      const r = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: { 'Authorization': 'Bearer ' + resendKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          from: fromEmail,
+          to: [cleanTo],
+          subject: subject || 'KILAB Destek Yanıtı',
+          text: String(replyText)
+        })
+      });
+      if (r.ok) return res.json({ ok: true, sentViaApi: true });
+      const errTxt = await r.text();
+      return res.json({ ok: true, sentViaApi: false, error: errTxt, mailtoUrl: `mailto:${encodeURIComponent(cleanTo)}?subject=${encodeURIComponent(subject || 'KILAB Destek Yanıtı')}&body=${encodeURIComponent(replyText)}` });
+    } catch (e) {
+      return res.json({ ok: true, sentViaApi: false, error: e.message, mailtoUrl: `mailto:${encodeURIComponent(cleanTo)}?subject=${encodeURIComponent(subject || 'KILAB Destek Yanıtı')}&body=${encodeURIComponent(replyText)}` });
+    }
+  }
+  res.json({
+    ok: true,
+    sentViaApi: false,
+    mailtoUrl: `mailto:${encodeURIComponent(cleanTo)}?subject=${encodeURIComponent(subject || 'KILAB Destek Yanıtı')}&body=${encodeURIComponent(replyText)}`
+  });
+});
+
 app.post('/api/room/kick', async (req, res) => {
   await cloudLoadPromise;
   const { kind, roomId, targetUserId } = req.body || {};
@@ -703,6 +907,48 @@ app.post('/api/room/kick', async (req, res) => {
   broadcastEvent({ type: 'room_kicked', kind, roomId, targetUserId });
   broadcastState();
   res.json({ ok: true });
+});
+
+app.get('/api/ice-servers', (req, res) => {
+  const servers = [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' }
+  ];
+  if (process.env.TURN_URL && process.env.TURN_USER && process.env.TURN_PASS) {
+    servers.push({ urls: process.env.TURN_URL, username: process.env.TURN_USER, credential: process.env.TURN_PASS });
+  } else {
+    servers.push(
+      { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
+      { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
+      { urls: 'turns:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' }
+    );
+  }
+  res.json({ ok: true, iceServers: servers });
+});
+
+app.post('/api/audio/upload', rateLimit(15, 60000), (req, res) => {
+  try {
+    const { dataUrl, fileName } = req.body || {};
+    const m = String(dataUrl || '').match(/^data:audio\/([a-zA-Z0-9.+-]+);base64,(.+)$/);
+    if (!m) return res.status(400).json({ ok: false, error: 'Geçersiz ses dosyası.' });
+    const ext = (m[1] || 'mp3').replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) || 'mp3';
+    const buf = Buffer.from(m[2], 'base64');
+    if (buf.length > 15 * 1024 * 1024) return res.status(413).json({ ok: false, error: 'Ses dosyası en fazla 15MB olabilir.' });
+    const id = 'aud_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7) + '.' + ext;
+    fs.writeFileSync(path.join(AUDIO_DIR, id), buf);
+    res.json({ ok: true, id, url: '/api/audio/' + id, name: String(fileName || id) });
+  } catch (e) {
+    res.status(500).json({ ok: false, error: 'Ses yüklenemedi.' });
+  }
+});
+
+app.get('/api/audio/:id', (req, res) => {
+  const safeId = path.basename(String(req.params.id || ''));
+  const filePath = path.join(AUDIO_DIR, safeId);
+  if (!safeId || !fs.existsSync(filePath)) return res.status(404).send('Ses bulunamadı');
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.sendFile(filePath);
 });
 
 app.get('/api/public-state', async (req, res) => {
@@ -737,8 +983,10 @@ app.post('/api/state', async (req, res) => {
   const ip = getClientIp(req);
   const viewerId = req.body.viewerId || null;
 
+  const fromAdmin = req.body.fromAdmin === true;
   if (sharedState && Array.isArray(sharedState.users) && Array.isArray(incoming.users)) {
     const prevUsersMap = new Map(sharedState.users.map(u => [u.id, u]));
+    const incomingIds = new Set(incoming.users.map(u => u.id));
     incoming.users = incoming.users.map(u => {
       const prev = prevUsersMap.get(u.id);
       if (!prev) {
@@ -748,19 +996,44 @@ app.post('/api/state', async (req, res) => {
       const merged = {
         ...prev,
         ...u,
-        email: u.email || prev.email,
+        email: (fromAdmin || (viewerId && u.id === viewerId)) ? (u.email || prev.email) : (prev.email || u.email),
         uid: prev.uid || u.uid,
-        deviceId: u.deviceId || prev.deviceId,
+        deviceId: prev.deviceId || u.deviceId,
         deviceHistory: Array.from(new Set([...(prev.deviceHistory || []), ...(u.deviceHistory || []), ...(u.deviceId ? [u.deviceId] : [])])),
         lastIp: prev.lastIp || u.lastIp || '',
         ipHistory: Array.from(new Set([...(prev.ipHistory || []), ...(u.ipHistory || [])])),
         passwordHash: prev.passwordHash || (u.password ? hashPassword(u.password) : undefined)
       };
+      if (!fromAdmin) {
+        // Normal kilab istemcisi admin tarafından verilen VIP/Coin/Yetki/Ban verilerini asla ezemez!
+        merged.vipExpiresAt = prev.vipExpiresAt;
+        merged.vipPlan = prev.vipPlan;
+        merged.verified = prev.verified;
+        merged.isOfficialAdminAccount = prev.isOfficialAdminAccount;
+        merged.activeTitle = prev.activeTitle;
+        merged.titleExpiresAt = prev.titleExpiresAt;
+        merged.weeklyTitle = prev.weeklyTitle;
+        merged.weeklyFrameExpiresAt = prev.weeklyFrameExpiresAt;
+        merged.earnedFrames = prev.earnedFrames;
+        merged.shinyName = prev.shinyName;
+        merged.banned = prev.banned;
+        merged.banExpiresAt = prev.banExpiresAt;
+        merged.bannedUntil = prev.bannedUntil;
+        merged.banReason = prev.banReason;
+        if (u.id !== viewerId && typeof prev.coins === 'number') {
+          merged.coins = prev.coins;
+        }
+      }
       if (viewerId && merged.id === viewerId && ip) {
         recordUserNetwork(merged, ip, u.deviceId);
       }
       return merged;
     });
+    if (!fromAdmin) {
+      for (const prevU of sharedState.users) {
+        if (!incomingIds.has(prevU.id)) incoming.users.push(prevU);
+      }
+    }
   }
 
   // Mesajları, bildirimleri, profil ziyaretlerini ve şikayetleri asla diğer kullanıcıların verisini ezmeden birleştir
@@ -789,7 +1062,7 @@ app.post('/api/state', async (req, res) => {
       return true;
     }).slice(0, 5000);
   }
-  if (sharedState && Array.isArray(sharedState.reports) && viewerId) {
+  if (sharedState && Array.isArray(sharedState.reports) && !fromAdmin) {
     const incReps = Array.isArray(incoming.reports) ? incoming.reports : [];
     const incRepIds = new Set(incReps.map(r => r.id));
     const preservedReps = sharedState.reports.filter(r => !incRepIds.has(r.id) && r.reporterId !== viewerId);

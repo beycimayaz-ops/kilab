@@ -1,0 +1,1857 @@
+<!DOCTYPE html>
+<html lang="tr" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KILAB - Karaoke & Eğlence</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'sans-serif'] },
+          colors: {
+            kilab: {
+              bg: '#09090b',
+              surface: '#111115',
+              card: '#18181f',
+              border: '#272732',
+              pine: '#ea580c',
+              pineLight: '#fb923c',
+              silver: '#cbd5e1',
+              silverDim: '#94a3b8'
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    body { font-family: 'Inter', sans-serif; background: #09090b; color: #e2e8f0; overflow-x: hidden; }
+    .glass { background: rgba(17, 17, 21, 0.88); backdrop-filter: blur(18px); border: 1px solid rgba(203, 213, 225, 0.12); }
+    .orange-btn { background: linear-gradient(135deg, #ea580c 0%, #f97316 50%, #2a3330 100%); border: 1px solid rgba(203,213,225,0.28); box-shadow: 0 4px 20px rgba(249, 115, 22, 0.35); }
+    .orange-btn:hover { filter: brightness(1.15); transform: translateY(-1px); }
+    .silver-btn { background: linear-gradient(135deg, #cbd5e1 0%, #94a3b8 100%); color: #09090b; font-weight: 800; }
+    .silver-btn:hover { filter: brightness(1.06); }
+    .lyric-active { color: #fdba74; text-shadow: 0 0 18px rgba(249, 115, 22, 0.55); transform: scale(1.04); }
+    .scrollbar-thin::-webkit-scrollbar { width: 6px; height: 6px; }
+    .scrollbar-thin::-webkit-scrollbar-track { background: #111115; }
+    .scrollbar-thin::-webkit-scrollbar-thumb { background: #2e2e3a; border-radius: 999px; }
+    @keyframes pulseRing { 0% { transform: scale(0.95); opacity: 0.75; } 70% { transform: scale(1.16); opacity: 0; } 100% { transform: scale(0.95); opacity: 0; } }
+    .live-ring::before { content: ''; position: absolute; inset: -4px; border-radius: 9999px; border: 2px solid #f97316; animation: pulseRing 1.8s infinite; pointer-events: none; }
+    .frame-pop2026 { box-shadow: 0 0 0 3px #cbd5e1, 0 0 18px rgba(203,213,225,0.45); }
+    .frame-starweek { box-shadow: 0 0 0 3px #f97316, 0 0 18px rgba(249,115,22,0.55); }
+    .frame-goldvoice { box-shadow: 0 0 0 3px #fbbf24, 0 0 18px rgba(251,191,36,0.45); }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bg-kilab-bg text-slate-200">
+
+  <div id="toastContainer" class="fixed top-4 right-4 z-[100] flex flex-col gap-2 max-w-sm pointer-events-none"></div>
+
+  <!-- Sistem Duyuru Alanı (Sadece Admin Panelden yazıldığında görünür) -->
+  <div id="announcementBanner" class="hidden bg-gradient-to-r from-[#c2410c] via-[#1c2422] to-[#c2410c] text-slate-100 px-4 py-2.5 text-sm font-medium border-b border-slate-300/20">
+    <div class="max-w-7xl mx-auto flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <span class="px-2 py-0.5 rounded-full bg-slate-200/15 border border-slate-300/30 text-[11px] font-bold uppercase tracking-wider text-orange-300 shrink-0">Sistem Duyurusu</span>
+        <span id="announcementText" class="truncate"></span>
+      </div>
+      <button id="dismissAnnouncementBtn" class="text-slate-300 hover:text-white shrink-0 p-1" title="Kapat">
+        <i data-lucide="x" class="w-4 h-4"></i>
+      </button>
+    </div>
+  </div>
+
+  <!-- Ana Uygulama -->
+  <div id="mainSiteShell" class="flex-1 flex flex-col">
+    <header class="sticky top-0 z-40 glass border-b border-kilab-border">
+      <div class="max-w-7xl mx-auto px-2.5 sm:px-6 h-16 flex items-center justify-between gap-1.5 sm:gap-3">
+        <div class="flex items-center gap-3 shrink-0">
+          <button id="mobileMenuBtn" class="lg:hidden p-2 rounded-xl hover:bg-white/10 text-slate-300">
+            <i data-lucide="menu" class="w-5 h-5"></i>
+          </button>
+          <button id="logoHomeBtn" class="flex items-center gap-2.5">
+            <div class="w-10 h-10 shrink-0"><svg viewBox="0 0 64 64" class="w-full h-full drop-shadow-[0_2px_8px_rgba(226,232,240,0.28)]" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="kilabBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#2a2a35"/>
+      <stop offset="45%" stop-color="#111116"/>
+      <stop offset="100%" stop-color="#050507"/>
+    </linearGradient>
+    <linearGradient id="kilabSilver" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="45%" stop-color="#cbd5e1"/>
+      <stop offset="100%" stop-color="#64748b"/>
+    </linearGradient>
+    <linearGradient id="kilabGloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="rgba(255,255,255,0.32)"/>
+      <stop offset="55%" stop-color="rgba(255,255,255,0.03)"/>
+      <stop offset="100%" stop-color="rgba(255,255,255,0)"/>
+    </linearGradient>
+  </defs>
+  <rect x="3" y="3" width="58" height="58" rx="15" fill="url(#kilabBg)" stroke="url(#kilabSilver)" stroke-width="2.4"/>
+  <path d="M5 17 C5 9 9 5 17 5 L47 5 C55 5 59 9 59 17 L59 27 C42 33 22 25 5 30 Z" fill="url(#kilabGloss)"/>
+  <!-- Soundwave inside -->
+  <g stroke="url(#kilabSilver)" stroke-width="2.6" stroke-linecap="round" opacity="0.65">
+    <line x1="15" y1="29" x2="15" y2="37"/>
+    <line x1="21" y1="23" x2="21" y2="43"/>
+    <line x1="27" y1="18" x2="27" y2="48"/>
+    <line x1="37" y1="18" x2="37" y2="48"/>
+    <line x1="43" y1="23" x2="43" y2="43"/>
+    <line x1="49" y1="29" x2="49" y2="37"/>
+  </g>
+  <!-- Crossed 2 Microphones -->
+  <g transform="translate(32 32) rotate(-42)">
+    <rect x="-4.5" y="-21" width="9" height="15" rx="4.5" fill="url(#kilabSilver)" stroke="#09090b" stroke-width="1.2"/>
+    <line x1="-3.5" y1="-14" x2="3.5" y2="-14" stroke="#09090b" stroke-width="1.2"/>
+    <rect x="-2" y="-6" width="4" height="22" rx="1.8" fill="url(#kilabSilver)" stroke="#09090b" stroke-width="1"/>
+    <rect x="-3" y="14" width="6" height="4" rx="1.5" fill="#94a3b8"/>
+  </g>
+  <g transform="translate(32 32) rotate(42)">
+    <rect x="-4.5" y="-21" width="9" height="15" rx="4.5" fill="url(#kilabSilver)" stroke="#09090b" stroke-width="1.2"/>
+    <line x1="-3.5" y1="-14" x2="3.5" y2="-14" stroke="#09090b" stroke-width="1.2"/>
+    <rect x="-2" y="-6" width="4" height="22" rx="1.8" fill="url(#kilabSilver)" stroke="#09090b" stroke-width="1"/>
+    <rect x="-3" y="14" width="6" height="4" rx="1.5" fill="#94a3b8"/>
+  </g>
+</svg></div>
+            <div class="text-left">
+              <div class="font-black text-lg tracking-tight leading-none bg-gradient-to-r from-slate-100 via-orange-300 to-slate-300 bg-clip-text text-transparent">KILAB</div>
+              <div class="text-[10px] text-slate-400 font-medium tracking-wide hidden sm:block">KARAOKE • DÜET • SESLİ SAHNE</div>
+            </div>
+          </button>
+        </div>
+
+        <div class="hidden md:flex flex-1 max-w-md relative">
+          <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+          <input id="globalSearchInput" type="text" placeholder="Şarkı, sanatçı, düet veya kullanıcı ara..." class="w-full bg-kilab-surface border border-kilab-border rounded-full pl-10 pr-4 py-2 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-orange-500 transition" />
+        </div>
+
+        <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <button id="openShopBtn" class="hidden sm:flex items-center gap-1.5 px-3 py-2 rounded-full bg-kilab-card border border-slate-400/25 hover:border-orange-400 text-xs font-bold text-orange-300 transition">
+            <span>👑 VIP & Coin</span>
+          </button>
+          <button id="openFeedbackBtn" class="p-2 rounded-full bg-kilab-card border border-kilab-border hover:border-orange-500 text-slate-300 transition" title="Feedback / Şikayet & İstek">
+            <i data-lucide="flag" class="w-4 h-4"></i>
+          </button>
+          <button id="headerNotifBtn" class="relative p-2 rounded-full bg-kilab-card border border-kilab-border hover:border-orange-500 text-slate-300 transition" title="Bildirimler">
+            <i data-lucide="bell" class="w-4 h-4"></i>
+            <span id="notifBadge" class="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-orange-600 text-[10px] font-bold flex items-center justify-center text-white">0</span>
+          </button>
+          <div id="authHeaderSlot" class="flex items-center gap-2"></div>
+        </div>
+      </div>
+    </header>
+
+    <div class="max-w-7xl w-full mx-auto flex-1 flex gap-6 px-3 sm:px-6 py-5">
+      <aside id="leftSidebar" class="hidden lg:flex flex-col w-60 shrink-0 gap-2 sticky top-20 self-start">
+        <nav class="glass rounded-2xl p-2.5 flex flex-col gap-1" id="sidebarNav">
+          <button data-tab="explore" class="nav-tab flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-left transition"><i data-lucide="compass" class="w-4 h-4"></i> Keşfet & Trendler</button>
+          <button data-tab="feed" class="nav-tab flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-left transition"><i data-lucide="flame" class="w-4 h-4"></i> Akış</button>
+          <button data-tab="duets" class="nav-tab flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-left transition"><i data-lucide="mic-2" class="w-4 h-4"></i> Düetler Ve Performanslar</button>
+          <button data-tab="live" class="nav-tab flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-left transition"><i data-lucide="radio" class="w-4 h-4 text-orange-400"></i> Canlı Yayın Sahnesi</button>
+          <button data-tab="voicechat" class="nav-tab flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-left transition"><i data-lucide="users" class="w-4 h-4 text-slate-300"></i> Sesli Sohbet</button>
+          <button data-tab="upload" class="nav-tab flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-left transition"><i data-lucide="upload-cloud" class="w-4 h-4"></i> Altyapı Yükle</button>
+          <button data-tab="messages" class="nav-tab flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-left transition">
+            <i data-lucide="message-circle" class="w-4 h-4"></i> Mesajlar
+            <span id="msgUnreadBadge" class="ml-auto px-1.5 py-0.5 text-[10px] rounded-full bg-orange-500/20 text-orange-300 font-bold">0</span>
+          </button>
+          <button data-tab="notifications" class="nav-tab flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-left transition"><i data-lucide="bell" class="w-4 h-4"></i> Bildirimler</button>
+          <button data-tab="shop" class="nav-tab flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-left transition"><i data-lucide="crown" class="w-4 h-4 text-amber-400"></i> VIP & Coin Mağazası</button>
+          <button data-tab="profile" class="nav-tab flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-left transition"><i data-lucide="user" class="w-4 h-4"></i> Profilim</button>
+        </nav>
+
+        <div class="glass rounded-2xl p-4 mt-2 space-y-2.5">
+          <div class="flex items-center justify-between text-xs">
+            <span class="text-slate-400">KILAB Coin</span>
+            <span id="sidebarCoins" class="font-bold text-slate-100">0 🪙</span>
+          </div>
+          <div id="sidebarVipStatus" class="text-[11px] text-orange-300 font-semibold"></div>
+        </div>
+      </aside>
+
+      <div id="mobileDrawer" class="hidden fixed inset-0 z-50 bg-black/75 lg:hidden">
+        <div class="w-72 h-full bg-kilab-surface border-r border-kilab-border p-4 flex flex-col gap-2">
+          <div class="flex items-center justify-between mb-3">
+            <span class="font-black text-lg text-slate-100">KILAB Menü</span>
+            <button id="closeMobileDrawer" class="p-1.5 rounded-lg hover:bg-white/10"><i data-lucide="x" class="w-5 h-5"></i></button>
+          </div>
+          <div id="mobileNavList" class="flex flex-col gap-1 overflow-y-auto"></div>
+        </div>
+      </div>
+
+      <main id="mainContent" class="flex-1 min-w-0 pb-20 lg:pb-6"></main>
+    </div>
+
+    <nav class="lg:hidden fixed bottom-0 inset-x-0 z-30 glass border-t border-kilab-border flex justify-around py-2 px-1">
+      <button data-tab="explore" class="mobile-bottom-tab flex flex-col items-center text-[10px] gap-0.5 text-slate-300"><i data-lucide="compass" class="w-5 h-5"></i>Keşfet</button>
+      <button data-tab="duets" class="mobile-bottom-tab flex flex-col items-center text-[10px] gap-0.5 text-slate-300"><i data-lucide="mic-2" class="w-5 h-5"></i>Düetler</button>
+      <button data-tab="live" class="mobile-bottom-tab flex flex-col items-center text-[10px] gap-0.5 text-orange-400"><i data-lucide="radio" class="w-5 h-5"></i>Canlı</button>
+      <button data-tab="voicechat" class="mobile-bottom-tab flex flex-col items-center text-[10px] gap-0.5 text-slate-300"><i data-lucide="users" class="w-5 h-5"></i>Sohbet</button>
+      <button data-tab="profile" class="mobile-bottom-tab flex flex-col items-center text-[10px] gap-0.5 text-slate-300"><i data-lucide="user" class="w-5 h-5"></i>Profil</button>
+    </nav>
+  </div>
+
+  <div id="modalRoot" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
+    <div id="modalCard" class="glass rounded-2xl w-full max-w-2xl max-h-[92vh] overflow-y-auto scrollbar-thin p-5 sm:p-6 relative border border-slate-400/20 shadow-2xl"></div>
+  </div>
+
+  <script>
+    const STORAGE_KEY = 'kilab_platform_state_v3';
+    const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+
+    const EFFECTS_CATALOG = [
+      { id: 'clean', name: 'Doğal', desc: 'Saf kulaklık monitörü', reverb: 0.0, delay: 0.0, eqHigh: 0, eqLow: 0, vipOnly: false },
+      { id: 'studio', name: 'Stüdyo Pro', desc: 'Net vokal + hafif derinlik', reverb: 0.25, delay: 0.08, eqHigh: 3, eqLow: 2, vipOnly: false },
+      { id: 'pine', name: 'Çam Akustik', desc: 'Sıcak gizemli oda tınısı', reverb: 0.55, delay: 0.14, eqHigh: 2, eqLow: 4, vipOnly: true },
+      { id: 'hall', name: 'Konser Salonu', desc: 'Geniş sahne yankısı', reverb: 0.72, delay: 0.22, eqHigh: 3, eqLow: 3, vipOnly: true },
+      { id: 'echo', name: 'Derin Delay', desc: 'Ritmik uzun yankı', reverb: 0.35, delay: 0.52, eqHigh: 1, eqLow: 0, vipOnly: true },
+      { id: 'superstar', name: 'Süperstar', desc: 'Güçlü bas + parlak tiz', reverb: 0.45, delay: 0.2, eqHigh: 6, eqLow: 5, vipOnly: true }
+    ];
+
+    const GIFT_CATALOG = [
+      { id: 'g0', name: 'Yıldız', icon: '⭐', cost: 0, dailyFree: true, dailyLimit: 20 },
+      { id: 'g1', name: 'Gül', icon: '🌹', cost: 10 },
+      { id: 'g2', name: 'Kalp', icon: '💚', cost: 25 },
+      { id: 'g3', name: 'Gümüş Mikrofon', icon: '🎤', cost: 50 },
+      { id: 'g4', name: 'Elmas', icon: '💎', cost: 150 },
+      { id: 'g5', name: 'Altın Plak', icon: '💿', cost: 300 },
+      { id: 'g6', name: 'Kraliyet Tacı', icon: '👑', cost: 500 },
+      { id: 'g7', name: 'Spor Araba', icon: '🏎️', cost: 750 },
+      { id: 'g8', name: 'Evren Roketi', icon: '🚀', cost: 1000 }
+    ];
+
+    const COIN_PACKAGES = [
+      { id: 'c100', coins: 100, priceTL: 35, tag: 'Başlangıç' },
+      { id: 'c300', coins: 300, priceTL: 60, tag: 'Popüler' },
+      { id: 'c500', coins: 500, priceTL: 75, tag: 'Avantajlı' },
+      { id: 'c1000', coins: 1000, priceTL: 120, tag: 'En İyi Fırsat' }
+    ];
+
+    const FRAMES_CATALOG = [
+      { id: 'none', name: 'Çerçeve Yok', css: '', emblem: '', weekly: false },
+      { id: 'yearly_duet_star', name: 'Senelik Düet Yıldızı', css: 'frame-goldvoice', emblem: '🏆 Senelik Düet Yıldızı', weekly: false },
+      { id: 'pop', name: 'Pop Müzik Çerçevesi', css: 'frame-pop2026', emblem: '🎤 Pop Yıldızı', weekly: false },
+      { id: 'rock', name: 'Rock Müzik Çerçevesi', css: 'frame-pop2026', emblem: '🎸 Rock Yıldızı', weekly: false },
+      { id: 'arabesk', name: 'Arabesk Müzik Çerçevesi', css: 'frame-starweek', emblem: '🎻 Arabesk Yıldızı', weekly: false },
+      { id: 'thm', name: 'Türk Halk Müziği Çerçevesi', css: 'frame-starweek', emblem: '🪕 THM Yıldızı', weekly: false },
+      { id: 'tsm', name: 'Türk Sanat Müziği Çerçevesi', css: 'frame-goldvoice', emblem: '🎼 TSM Yıldızı', weekly: false },
+      { id: 'foreign', name: 'Yabancı Müzik Çerçevesi', css: 'frame-pop2026', emblem: '🌍 Yabancı Müzik Yıldızı', weekly: false },
+      { id: 'pop2026', name: '2026 En İyi Pop Düeti Kazananı', css: 'frame-pop2026', emblem: '🏆 2026 Pop Düet Şampiyonu', weekly: false },
+      { id: 'goldvoice', name: 'Yılın Altın Sesi Amblemi', css: 'frame-goldvoice', emblem: '🎖️ Altın Ses 2026', weekly: false },
+      { id: 'weekly_star', name: 'Haftanın Yıldızı (1 Haftalık)', css: 'frame-starweek', emblem: '🌟 Haftanın Yıldızı', weekly: true, weeklyTitle: 'Haftanın Yıldızı' },
+      { id: 'weekly_pop', name: 'Haftanın Pop Kazananı (1 Haftalık)', css: 'frame-pop2026', emblem: '🌟 Haftanın Pop Yıldızı', weekly: true, weeklyTitle: 'Haftanın Pop Yıldızı' },
+      { id: 'weekly_rock', name: 'Haftanın Rock Kazananı (1 Haftalık)', css: 'frame-pop2026', emblem: '🎸 Haftanın Rock Yıldızı', weekly: true, weeklyTitle: 'Haftanın Rock Yıldızı' },
+      { id: 'weekly_arabesk', name: 'Haftanın Arabesk Kazananı (1 Haftalık)', css: 'frame-starweek', emblem: '🎻 Haftanın Arabesk Yıldızı', weekly: true, weeklyTitle: 'Haftanın Arabesk Yıldızı' },
+      { id: 'weekly_thm', name: 'Haftanın THM Kazananı (1 Haftalık)', css: 'frame-starweek', emblem: '🪕 Haftanın THM Yıldızı', weekly: true, weeklyTitle: 'Haftanın THM Yıldızı' },
+      { id: 'weekly_tsm', name: 'Haftanın TSM Kazananı (1 Haftalık)', css: 'frame-goldvoice', emblem: '🎼 Haftanın TSM Yıldızı', weekly: true, weeklyTitle: 'Haftanın TSM Yıldızı' },
+      { id: 'weekly_foreign', name: 'Haftanın Yabancı Müzik Kazananı (1 Haftalık)', css: 'frame-pop2026', emblem: '🌍 Haftanın Yabancı Müzik Yıldızı', weekly: true, weeklyTitle: 'Haftanın Yabancı Müzik Yıldızı' }
+    ];
+
+    function getDefaultState() {
+      return {
+        currentUserId: null,
+        activeTab: 'explore',
+        searchQuery: '',
+        announcement: { text: '', updatedAt: null },
+        announcementDismissedText: '',
+        bannedIPs: [],
+        bannedDevices: [],
+        featuredTrendIds: [],
+        featuredStarIds: [],
+        users: [],
+        songs: [],
+        performances: [],
+        liveRooms: [],
+        voiceRooms: [],
+        messages: [],
+        notifications: [],
+        reports: [],
+        profileViews: []
+      };
+    }
+
+    let state = loadState();
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.users && parsed.voiceRooms) {
+            const now = Date.now();
+            parsed.users = parsed.users.filter(u => !(u.frozenAt && u.freezeExpiresAt && now >= u.freezeExpiresAt));
+            if (Array.isArray(parsed.profileViews)) {
+              parsed.profileViews = parsed.profileViews.filter(v => now - v.viewedAt < 30 * 86400000);
+            } else parsed.profileViews = [];
+            if (parsed.currentUserId && !parsed.users.some(u => u.id === parsed.currentUserId)) parsed.currentUserId = null;
+            return parsed;
+          }
+        }
+      } catch (e) {}
+      return getDefaultState();
+    }
+    function saveState() {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+    }
+
+    const runtimeAudioUrls = {};
+
+    // =========================================================================
+    // WEB AUDIO API ENGINE (Reverb, Delay, Compressor, Low-Latency Headphone)
+    // =========================================================================
+    const AudioEngine = {
+      ctx: null, micStream: null, micSource: null, micMonitorGain: null,
+      analyser: null, dryGain: null, wetGain: null, delayNode: null, delayFeedback: null,
+      convolverNode: null, compressorNode: null, reverbGain: null, eqLowFilter: null, eqHighFilter: null,
+      monitorEnabled: false, currentEffect: 'studio', reverbPct: 25, delayPct: 8,
+      micVolume: 0.85, musicVolume: 0.7, synthTimer: null, audioEl: null, musicGain: null,
+
+      ensureCtx() {
+        if (!this.ctx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return null;
+          this.ctx = new AC({ latencyHint: 'interactive', sampleRate: 48000 });
+        }
+        if (this.ctx.state === 'suspended') this.ctx.resume();
+        return this.ctx;
+      },
+
+      buildImpulse(ctx, duration = 1.8, decay = 2.6) {
+        const rate = ctx.sampleRate, len = Math.floor(rate * duration);
+        const buf = ctx.createBuffer(2, len, rate);
+        for (let ch = 0; ch < 2; ch++) {
+          const d = buf.getChannelData(ch);
+          for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay);
+        }
+        return buf;
+      },
+
+      async enableMicMonitor(enabled) {
+        this.monitorEnabled = enabled;
+        const ctx = this.ensureCtx();
+        if (!ctx) return { ok: false, msg: 'Tarayıcı ses motoru desteklemiyor.' };
+        if (!enabled) {
+          if (this.micMonitorGain) this.micMonitorGain.gain.setTargetAtTime(0, ctx.currentTime, 0.02);
+          return { ok: true, msg: 'Kulaklık monitörü kapatıldı.' };
+        }
+        try {
+          if (!this.micStream) {
+            this.micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, latency: 0 } });
+            this.micSource = ctx.createMediaStreamSource(this.micStream);
+            this.analyser = ctx.createAnalyser(); this.analyser.fftSize = 256;
+            this.eqLowFilter = ctx.createBiquadFilter(); this.eqLowFilter.type = 'lowshelf'; this.eqLowFilter.frequency.value = 220;
+            this.eqHighFilter = ctx.createBiquadFilter(); this.eqHighFilter.type = 'highshelf'; this.eqHighFilter.frequency.value = 3200;
+            this.compressorNode = ctx.createDynamicsCompressor(); this.compressorNode.threshold.value = -22; this.compressorNode.ratio.value = 4;
+            this.convolverNode = ctx.createConvolver(); this.convolverNode.buffer = this.buildImpulse(ctx);
+            this.reverbGain = ctx.createGain();
+            this.dryGain = ctx.createGain();
+            this.wetGain = ctx.createGain();
+            this.delayNode = ctx.createDelay(1.0);
+            this.delayFeedback = ctx.createGain();
+            this.micMonitorGain = ctx.createGain(); this.micMonitorGain.gain.value = this.micVolume;
+
+            this.micSource.connect(this.eqLowFilter);
+            this.eqLowFilter.connect(this.eqHighFilter);
+            this.eqHighFilter.connect(this.compressorNode);
+            this.compressorNode.connect(this.analyser);
+            this.analyser.connect(this.dryGain); this.dryGain.connect(this.micMonitorGain);
+            this.analyser.connect(this.convolverNode); this.convolverNode.connect(this.reverbGain); this.reverbGain.connect(this.micMonitorGain);
+            this.analyser.connect(this.delayNode); this.delayNode.connect(this.delayFeedback); this.delayFeedback.connect(this.delayNode);
+            this.delayNode.connect(this.wetGain); this.wetGain.connect(this.micMonitorGain);
+            this.micMonitorGain.connect(ctx.destination);
+            this.applyCustomParams(this.reverbPct, this.delayPct);
+          } else {
+            this.micMonitorGain.gain.setTargetAtTime(this.micVolume, ctx.currentTime, 0.02);
+          }
+          return { ok: true, msg: 'Kulaklık monitörü aktif — sesini gecikmesiz duyuyorsun!' };
+        } catch (e) {
+          this.monitorEnabled = false;
+          return { ok: false, msg: 'Mikrofon izni verilmedi (Demo modu aktif).' };
+        }
+      },
+
+      applyEffect(effectId) {
+        const fx = EFFECTS_CATALOG.find(e => e.id === effectId) || EFFECTS_CATALOG[0];
+        this.currentEffect = fx.id;
+        this.reverbPct = Math.round(fx.reverb * 100);
+        this.delayPct = Math.round(fx.delay * 100);
+        if (!this.ctx || !this.eqLowFilter) return;
+        const t = this.ctx.currentTime;
+        this.eqLowFilter.gain.setTargetAtTime(fx.eqLow, t, 0.05);
+        this.eqHighFilter.gain.setTargetAtTime(fx.eqHigh, t, 0.05);
+        this.applyCustomParams(this.reverbPct, this.delayPct);
+      },
+
+      applyCustomParams(revPct, delPct) {
+        this.reverbPct = revPct; this.delayPct = delPct;
+        if (!this.ctx || !this.dryGain) return;
+        const r = revPct / 100, d = delPct / 100, t = this.ctx.currentTime;
+        this.dryGain.gain.setTargetAtTime(1.0 - r * 0.2, t, 0.04);
+        if (this.reverbGain) this.reverbGain.gain.setTargetAtTime(r * 0.8, t, 0.04);
+        this.wetGain.gain.setTargetAtTime(d * 0.75, t, 0.04);
+        this.delayNode.delayTime.setTargetAtTime(0.08 + d * 0.35, t, 0.04);
+        this.delayFeedback.gain.setTargetAtTime(Math.min(0.6, d * 0.55), t, 0.04);
+      },
+
+      setMicVolume(v) { this.micVolume = v; if (this.ctx && this.micMonitorGain && this.monitorEnabled) this.micMonitorGain.gain.setTargetAtTime(v, this.ctx.currentTime, 0.02); },
+      setMusicVolume(v) { this.musicVolume = v; if (this.audioEl) this.audioEl.volume = v; if (this.ctx && this.musicGain) this.musicGain.gain.setTargetAtTime(v * 0.3, this.ctx.currentTime, 0.03); },
+
+      startBackingTrack(song, startSec = 0) {
+        this.stopBackingTrack();
+        const ctx = this.ensureCtx(); if (!ctx) return;
+        const url = runtimeAudioUrls[song.id];
+        if (url) { this.audioEl = new Audio(url); this.audioEl.currentTime = startSec; this.audioEl.volume = this.musicVolume; this.audioEl.play().catch(() => {}); return; }
+        this.musicGain = ctx.createGain(); this.musicGain.gain.value = this.musicVolume * 0.2; this.musicGain.connect(ctx.destination);
+        const base = song.baseFreq || 261.63, ratios = [1, 1.25, 1.5, 1.125, 1.333, 1.5, 1.875, 1];
+        let step = 0; const beatMs = Math.round((60 / (song.bpm || 100)) * 1000);
+        const playStep = () => {
+          if (!this.ctx || !this.musicGain) return;
+          const now = this.ctx.currentTime, osc = this.ctx.createOscillator(), g = this.ctx.createGain();
+          osc.type = step % 4 === 0 ? 'triangle' : 'sine'; osc.frequency.setValueAtTime(base * ratios[step % ratios.length], now);
+          g.gain.setValueAtTime(0.001, now); g.gain.exponentialRampToValueAtTime(0.32, now + 0.04); g.gain.exponentialRampToValueAtTime(0.001, now + (beatMs / 1000) * 0.9);
+          osc.connect(g); g.connect(this.musicGain); osc.start(now); osc.stop(now + beatMs / 1000); step++;
+        };
+        playStep(); this.synthTimer = setInterval(playStep, beatMs);
+      },
+      stopBackingTrack() { if (this.synthTimer) { clearInterval(this.synthTimer); this.synthTimer = null; } if (this.audioEl) { this.audioEl.pause(); this.audioEl = null; } },
+      getMicLevel() {
+        if (!this.analyser || !this.monitorEnabled) return 0;
+        const d = new Uint8Array(this.analyser.frequencyBinCount); this.analyser.getByteFrequencyData(d);
+        let s = 0; for (let i = 0; i < d.length; i++) s += d[i]; return Math.min(100, Math.round((s / d.length) * 1.4));
+      }
+    };
+
+
+    // =========================================================================
+    // REAL-TIME WEBRTC & ROOM SYNC CLIENT (Connects to server.js WebSocket)
+    // =========================================================================
+    const WebRTCClient = {
+      ws: null,
+      peers: {},
+      localStream: null,
+      roomId: null,
+      async joinRoom(roomId, withMic = true) {
+        this.leaveRoom();
+        this.roomId = roomId;
+        if (!location.protocol.startsWith('http')) return;
+        try {
+          if (withMic && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+            this.localStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+          }
+        } catch (e) {}
+        try {
+          const wsProto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+          this.ws = new WebSocket(wsProto + location.host);
+          this.ws.onopen = () => {
+            this.ws.send(JSON.stringify({ type: 'join-room', roomId }));
+          };
+          this.ws.onmessage = async (ev) => {
+            try {
+              const msg = JSON.parse(ev.data);
+              if (msg.type === 'peer-joined' && msg.peerId) {
+                const pc = this.createPeer(msg.peerId, true);
+                const offer = await pc.createOffer();
+                await pc.setLocalDescription(offer);
+                this.ws.send(JSON.stringify({ type: 'webrtc-offer', targetPeerId: msg.peerId, offer }));
+              } else if (msg.type === 'webrtc-offer' && msg.fromPeerId) {
+                const pc = this.createPeer(msg.fromPeerId, false);
+                await pc.setRemoteDescription(new RTCSessionDescription(msg.offer));
+                const answer = await pc.createAnswer();
+                await pc.setLocalDescription(answer);
+                this.ws.send(JSON.stringify({ type: 'webrtc-answer', targetPeerId: msg.fromPeerId, answer }));
+              } else if (msg.type === 'webrtc-answer' && msg.fromPeerId) {
+                const pc = this.peers[msg.fromPeerId];
+                if (pc) await pc.setRemoteDescription(new RTCSessionDescription(msg.answer));
+              } else if (msg.type === 'webrtc-ice' && msg.fromPeerId && msg.candidate) {
+                const pc = this.peers[msg.fromPeerId];
+                if (pc) await pc.addIceCandidate(new RTCIceCandidate(msg.candidate));
+              } else if (msg.type === 'peer-left' && msg.peerId) {
+                if (this.peers[msg.peerId]) { this.peers[msg.peerId].close(); delete this.peers[msg.peerId]; }
+              } else if (msg.type === 'sync-playback' && msg.songId) {
+                const song = getSong(msg.songId);
+                if (msg.playing) AudioEngine.startBackingTrack(song, msg.currentTime || 0);
+                else AudioEngine.stopBackingTrack();
+              }
+            } catch (e) {}
+          };
+        } catch (e) {}
+      },
+      createPeer(remoteId) {
+        if (this.peers[remoteId]) return this.peers[remoteId];
+        const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+        if (this.localStream) this.localStream.getTracks().forEach(t => pc.addTrack(t, this.localStream));
+        pc.onicecandidate = (e) => {
+          if (e.candidate && this.ws && this.ws.readyState === 1) {
+            this.ws.send(JSON.stringify({ type: 'webrtc-ice', targetPeerId: remoteId, candidate: e.candidate }));
+          }
+        };
+        pc.ontrack = (e) => {
+          let aud = document.getElementById('rtc_audio_' + remoteId);
+          if (!aud) {
+            aud = document.createElement('audio');
+            aud.id = 'rtc_audio_' + remoteId;
+            aud.autoplay = true;
+            aud.playsInline = true;
+            aud.className = 'hidden';
+            document.body.appendChild(aud);
+          }
+          aud.srcObject = e.streams[0];
+        };
+        this.peers[remoteId] = pc;
+        return pc;
+      },
+      sendSyncPlayback(songId, playing, currentTime = 0) {
+        if (this.ws && this.ws.readyState === 1) {
+          this.ws.send(JSON.stringify({ type: 'sync-playback', songId, playing, currentTime }));
+        }
+      },
+      leaveRoom() {
+        Object.keys(this.peers).forEach(id => {
+          try { this.peers[id].close(); } catch (e) {}
+          const el = document.getElementById('rtc_audio_' + id);
+          if (el) el.remove();
+        });
+        this.peers = {};
+        if (this.localStream) { this.localStream.getTracks().forEach(t => t.stop()); this.localStream = null; }
+        if (this.ws) { try { this.ws.close(); } catch (e) {} this.ws = null; }
+        this.roomId = null;
+      }
+    };
+
+    // =========================================================================
+    // HELPERS & VIP LOGIC
+    // =========================================================================
+    function getCurrentUser() { return state.users.find(u => u.id === state.currentUserId) || null; }
+    function getUser(id) { return state.users.find(u => u.id === id) || { id: 'unknown', displayName: 'Bilinmeyen', username: 'anonim', initials: '??', avatarBg: 'from-slate-700 to-slate-900', verified: 'none', activeFrame: 'none', earnedFrames: [], followers: [], following: [], blockedUsers: [], coins: 0, giftsReceived: 0 }; }
+    function getSong(id) { return state.songs.find(s => s.id === id) || state.songs[0] || { id: 'none', title: 'Altyapı', artist: 'KILAB', duration: 30, bpm: 100, baseFreq: 261.63, lyrics: [] }; }
+    function isBlocked(uid) {
+      const me = getCurrentUser();
+      if (!me || !uid || me.id === uid) return false;
+      const other = state.users.find(u => u.id === uid);
+      return (me.blockedUsers || []).includes(uid) || (other && (other.blockedUsers || []).includes(me.id));
+    }
+    function escapeHtml(s) { return String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+    function isUserVip(user) {
+      if (!user) return false;
+      const now = Date.now();
+      if (user.vipExpiresAt && user.vipExpiresAt > now) return true;
+      if (user.vipTrialEndsAt && user.vipTrialEndsAt > now) return true;
+      return false;
+    }
+    function getVipLabel(user) {
+      if (!user) return 'Ücretsiz';
+      const now = Date.now();
+      if (user.vipExpiresAt && user.vipExpiresAt > now) return user.vipPlan === 'yearly' ? 'Yıllık VIP' : 'Aylık VIP';
+      if (user.vipTrialEndsAt && user.vipTrialEndsAt > now) {
+        const days = Math.max(1, Math.ceil((user.vipTrialEndsAt - now) / (24 * 60 * 60 * 1000)));
+        return `VIP Deneme (${days} gün)`;
+      }
+      return 'Ücretsiz (Sınırlı)';
+    }
+
+    function isDuetExpired(perf) {
+      if (perf.mode !== 'open-duet') return false;
+      return (Date.now() - (perf.createdAtMs || 0)) > SEVEN_DAYS_MS;
+    }
+    function getRemainingDuetTime(perf) {
+      const rem = SEVEN_DAYS_MS - (Date.now() - (perf.createdAtMs || 0));
+      if (rem <= 0) return 'Süresi Doldu';
+      const days = Math.floor(rem / (24 * 60 * 60 * 1000));
+      const hrs = Math.floor((rem % (24 * 60 * 60 * 1000)) / (3600 * 1000));
+      return `${days}g ${hrs}sa kaldı`;
+    }
+
+    function showToast(msg, type = 'info') {
+      const c = document.getElementById('toastContainer');
+      const cls = { info: 'border-slate-400/30 text-slate-100', success: 'border-orange-500/50 text-orange-300', error: 'border-rose-500/50 text-rose-300', gift: 'border-amber-400/50 text-amber-300' };
+      const el = document.createElement('div');
+      el.className = `pointer-events-auto glass rounded-xl px-4 py-3 text-sm font-medium border shadow-xl ${cls[type] || cls.info}`;
+      el.textContent = msg;
+      c.appendChild(el);
+      setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 300); }, 3400);
+    }
+
+    function renderBadges(user) {
+      let html = '';
+      if (user.verified === 'green') html += `<span title="Doğrulanmış Kullanıcı" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-emerald-500 text-black text-[10px] font-black">✓</span>`;
+      if (user.verified === 'blue') html += `<span title="Resmi Sanatçı" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-sky-500 text-white text-[10px] font-black">✓</span>`;
+      if (user.verified === 'black') html += `<span title="Resmi Uygulama Admini" class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-black border border-slate-300 text-slate-100 text-[10px] font-black">✓</span>`;
+      if (isUserVip(user)) html += `<span class="px-1.5 py-0.5 rounded text-[9px] font-black uppercase bg-gradient-to-r from-slate-200 to-orange-400 text-black tracking-wider">VIP</span>`;
+      return html;
+    }
+
+    function avatarHtml(user, size = 'w-10 h-10 text-sm') {
+      const fr = FRAMES_CATALOG.find(f => f.id === user.activeFrame);
+      const frameCls = fr ? fr.css : '';
+      const showOnline = user && user.isOnline && (!user.privacy || user.privacy.showOnlineStatus !== false);
+      return `<div class="relative inline-block shrink-0"><div class="${size} ${frameCls} rounded-full bg-gradient-to-br ${user.avatarBg || 'from-[#ea580c] to-[#334155]'} flex items-center justify-center font-bold text-slate-100 select-none">${escapeHtml(user.initials || 'KL')}</div>${showOnline ? '<span class="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-[#09090b]" title="Çevrimiçi"></span>' : ''}</div>`;
+    }
+
+    // BroadcastChannel sync with separate Admin Portal
+    try {
+      const ch = new BroadcastChannel('kilab_sync');
+      ch.onmessage = (e) => { if (e.data && e.data.type === 'state_updated') { state = loadState(); renderApp(); } };
+    } catch (e) {}
+    window.addEventListener('storage', (e) => { if (e.key === STORAGE_KEY) { state = loadState(); renderApp(); } });
+
+    // =========================================================================
+    // HEADER, NAV & APP SHELL
+    // =========================================================================
+    function renderAnnouncement() {
+      const b = document.getElementById('announcementBanner');
+      const txt = (state.announcement && state.announcement.text || '').trim();
+      if (txt && state.announcementDismissedText !== txt) {
+        document.getElementById('announcementText').textContent = txt;
+        b.classList.remove('hidden');
+      } else b.classList.add('hidden');
+    }
+
+    function renderHeaderAuth() {
+      const slot = document.getElementById('authHeaderSlot');
+      const me = getCurrentUser();
+      if (!me) {
+        slot.innerHTML = `<button id="openLoginBtn" class="px-3.5 py-2 rounded-full bg-kilab-card border border-kilab-border text-xs font-semibold">Giriş Yap</button><button id="openSignupBtn" class="px-3.5 py-2 rounded-full orange-btn text-xs font-bold text-white">E-posta ile Kayıt</button>`;
+        document.getElementById('openLoginBtn').onclick = () => openAuthModal('login');
+        document.getElementById('openSignupBtn').onclick = () => openAuthModal('signup');
+      } else {
+        slot.innerHTML = `
+          <button id="headerProfileBtn" class="flex items-center gap-2 pl-1.5 pr-3 py-1 rounded-full bg-kilab-card border border-kilab-border hover:border-orange-500 transition">
+            ${avatarHtml(me, 'w-7 h-7 text-xs')}
+            <span class="text-xs font-semibold hidden sm:inline">${escapeHtml(me.displayName)}</span>
+            ${renderBadges(me)}
+          </button>
+          <button id="logoutBtn" class="p-2 rounded-full bg-kilab-card border border-kilab-border hover:border-rose-500 text-slate-400" title="Çıkış Yap"><i data-lucide="log-out" class="w-4 h-4"></i></button>
+        `;
+        document.getElementById('headerProfileBtn').onclick = () => { state.viewingUserId = null; switchTab('profile'); };
+        document.getElementById('logoutBtn').onclick = () => { const m=getCurrentUser(); if(m) m.isOnline=false; state.currentUserId = null; saveState(); renderApp(); };
+      }
+    }
+
+    function switchTab(tab) { state.activeTab = tab; saveState(); renderApp(); document.getElementById('mobileDrawer').classList.add('hidden'); }
+
+    function updateNavHighlights() {
+      document.querySelectorAll('.nav-tab').forEach(btn => {
+        const active = btn.dataset.tab === state.activeTab;
+        btn.className = `nav-tab flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-left transition ${active ? 'bg-gradient-to-r from-[#ea580c]/70 to-slate-800/60 text-white border border-orange-400/35' : 'text-slate-400 hover:text-white hover:bg-white/5'}`;
+      });
+      const me = getCurrentUser();
+      const um = me ? state.messages.filter(m => m.to === me.id && !m.read).length : 0;
+      const mb = document.getElementById('msgUnreadBadge');
+      if (mb) { mb.textContent = um; mb.classList.toggle('hidden', um === 0); }
+      const un = me ? state.notifications.filter(n => !n.read).length : 0;
+      const nb = document.getElementById('notifBadge');
+      if (nb) { nb.textContent = un; nb.classList.toggle('hidden', un === 0); }
+      document.getElementById('sidebarCoins').textContent = me ? `${me.coins.toLocaleString('tr-TR')} 🪙` : '0 🪙';
+      document.getElementById('sidebarVipStatus').textContent = me ? `Durum: ${getVipLabel(me)}` : 'Misafir';
+    }
+
+    function renderApp() {
+      renderAnnouncement();
+      renderHeaderAuth();
+      updateNavHighlights();
+      let localDevId = 'DEV-LOCAL';
+      try {
+        localDevId = localStorage.getItem('kilab_device_id') || ('DEV-' + Math.random().toString(36).slice(2,8).toUpperCase());
+        localStorage.setItem('kilab_device_id', localDevId);
+      } catch (e) {}
+      const me = getCurrentUser();
+      const isTimedBanned = me && me.banned && (!me.banExpiresAt || me.banExpiresAt > Date.now());
+      if (me && me.banned && me.banExpiresAt && me.banExpiresAt <= Date.now()) { me.banned = false; me.banExpiresAt = null; saveState(); }
+      const isDeviceBanned = (state.bannedDevices || []).includes(localDevId) || (me && (state.bannedDevices || []).includes(me.deviceId));
+      if (isDeviceBanned || (me && (isTimedBanned || (state.bannedIPs || []).includes(me.ip)))) {
+        document.getElementById('mainContent').innerHTML = `<div class="glass rounded-3xl p-8 text-center max-w-lg mx-auto mt-10 border border-rose-500/40"><h2 class="text-2xl font-black text-rose-400 mb-2">Hesap veya IP Engellendi</h2><p class="text-sm text-slate-300 mb-4">${escapeHtml(me.banReason || 'Erişim yönetici tarafından kısıtlandı.')}</p><button onclick="state.currentUserId=null; saveState(); openAuthModal('login');" class="px-5 py-2.5 rounded-full bg-kilab-card border border-kilab-border text-sm font-semibold">Farklı Hesapla Giriş</button></div>`;
+        lucide.createIcons(); return;
+      }
+      const main = document.getElementById('mainContent');
+      switch (state.activeTab) {
+        case 'explore': renderExplore(main); break;
+        case 'feed': renderFeed(main); break;
+        case 'duets': renderDuetsPage(main); break;
+        case 'live': renderLiveRoomsPage(main); break;
+        case 'voicechat': renderVoiceChatPage(main); break;
+        case 'upload': renderUploadPage(main); break;
+        case 'messages': renderMessagesPage(main); break;
+        case 'notifications': renderNotificationsPage(main); break;
+        case 'shop': renderShopPage(main); break;
+        case 'profile': renderProfilePage(main, state.viewingUserId || (me && me.id) || null); break;
+        default: renderExplore(main);
+      }
+      lucide.createIcons();
+    }
+
+    // =========================================================================
+    // 1. EXPLORE: TRENDS, COMPETITIONS, STARS OF THE WEEK
+    // =========================================================================
+    function renderExplore(container) {
+      const q = (state.searchQuery || '').toLowerCase();
+      const filteredSongs = state.songs.filter(s => !q || s.title.toLowerCase().includes(q) || s.artist.toLowerCase().includes(q));
+      const publicPerfs = state.performances.filter(p => !p.isPrivate && !isBlocked(p.ownerId));
+      // Auto ranking by listens + likes, plus admin featured!
+      const autoRanked = [...publicPerfs].sort((a, b) => (b.listens + b.likes.length * 10) - (a.listens + a.likes.length * 10));
+      const trends = state.featuredTrendIds.length ? publicPerfs.filter(p => state.featuredTrendIds.includes(p.id)) : autoRanked.slice(0, 2);
+      const stars = state.featuredStarIds.length ? publicPerfs.filter(p => state.featuredStarIds.includes(p.id)) : autoRanked.slice(0, 2);
+
+      container.innerHTML = `
+        <div class="space-y-6">
+          <!-- Hero -->
+          <div class="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#ea580c]/60 via-[#141419] to-[#1e293b]/60 border border-slate-300/15 p-6 sm:p-8">
+            <div class="max-w-2xl">
+              <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-500/15 border border-orange-400/30 text-orange-300 text-xs font-bold mb-3">
+                KILAB - Karaoke & Eğlence
+              </span>
+              <h1 class="text-2xl sm:text-4xl font-black tracking-tight text-slate-100 mb-2">Sesini Duyur. Düetlere Katıl, Ödülleri Kazan.</h1>
+              <p class="text-sm text-slate-300 mb-5">Kulaklıkla gecikmesiz şarkı söyle, 8 koltuklu sesli odalarda sohbet et, haftalık mücadelelerle profil çerçeveleri kazan.</p>
+              <div class="flex flex-wrap gap-3">
+                <button onclick="openKaraokeStudio('${state.songs[0] ? state.songs[0].id : ''}', 'open-duet')" class="orange-btn px-5 py-2.5 rounded-full text-sm font-bold text-white">🎤 Düet Başlat</button>
+                <button onclick="switchTab('voicechat')" class="silver-btn px-5 py-2.5 rounded-full text-sm">🎙️ 8 Koltuk Sesli Oda</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Trends, Competitions & Stars of the Week -->
+          <div class="grid lg:grid-cols-3 gap-4">
+            <div class="glass rounded-2xl p-4 space-y-3 border border-slate-300/15">
+              <div class="flex items-center justify-between"><h2 class="font-black text-sm text-orange-300">🔥 Trendler</h2></div>
+              ${trends.length ? trends.map(p => {
+                const s = getSong(p.songId), u = getUser(p.ownerId);
+                return `<div class="bg-kilab-surface p-3 rounded-xl border border-kilab-border flex items-center justify-between gap-2">
+                  <div class="min-w-0"><div class="text-xs font-bold truncate">${escapeHtml(s.title)}</div><div class="text-[11px] text-slate-400 truncate">${escapeHtml(u.displayName)} • ${p.listens} dinlenme • ${p.likes.length} beğeni</div></div>
+                  <button onclick="playPerformancePreview('${p.id}')" class="px-2.5 py-1 rounded-lg orange-btn text-[11px] font-bold text-white">Dinle</button>
+                </div>`;
+              }).join('') : '<p class="text-xs text-slate-400 py-4 text-center">Henüz trend kayıt yok.</p>'}
+            </div>
+
+            <div class="glass rounded-2xl p-4 space-y-3 border border-slate-300/15">
+              <div class="flex items-center justify-between"><h2 class="font-black text-sm text-slate-100">🏆 Haftalık Mücadeleler</h2><span class="text-[10px] text-orange-400">Çerçeve Ödüllü</span></div>
+              <div class="bg-kilab-surface p-3 rounded-xl border border-orange-500/30 space-y-1">
+                <div class="text-xs font-bold text-orange-300">2026 En İyi Pop Düeti Mücadelesi</div>
+                <p class="text-[11px] text-slate-400">En çok beğeni ve dinlenme alan düet kazanır. Ödül: Gümüş Şampiyon Çerçevesi.</p>
+              </div>
+              <div class="bg-kilab-surface p-3 rounded-xl border border-slate-400/20 space-y-1">
+                <div class="text-xs font-bold text-slate-200">Haftanın Yıldızları Sıralaması</div>
+                <p class="text-[11px] text-slate-400">Otomatik performans puanına göre haftalık profil amblemi kazan.</p>
+              </div>
+            </div>
+
+            <div class="glass rounded-2xl p-4 space-y-3 border border-slate-300/15">
+              <div class="flex items-center justify-between"><h2 class="font-black text-sm text-amber-300">🌟 Haftanın Yıldızları</h2><span class="text-[10px] text-slate-400">Top Performans</span></div>
+              ${stars.length ? stars.map(p => {
+                const u = getUser(p.ownerId), s = getSong(p.songId);
+                return `<div class="bg-kilab-surface p-3 rounded-xl border border-kilab-border flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2 min-w-0">${avatarHtml(u, 'w-8 h-8 text-xs')}<div class="min-w-0"><div class="text-xs font-bold truncate">${escapeHtml(u.displayName)}</div><div class="text-[11px] text-slate-400 truncate">${escapeHtml(s.title)}</div></div></div>
+                  <button onclick="viewUserProfile('${u.id}')" class="text-xs text-orange-400 font-bold">Profil</button>
+                </div>`;
+              }).join('') : '<p class="text-xs text-slate-400 py-4 text-center">Henüz haftanın yıldızı yok.</p>'}
+            </div>
+          </div>
+
+          <!-- Song Catalog -->
+          <section>
+            <div class="flex items-center justify-between mb-3">
+              <h2 class="text-lg font-bold">Şarkı Kataloğu (${filteredSongs.length})</h2>
+              <button onclick="switchTab('upload')" class="text-xs font-semibold text-orange-400 hover:underline">+ Altyapı Yükle</button>
+            </div>
+            <div class="grid sm:grid-cols-2 xl:grid-cols-3 gap-4">
+              ${filteredSongs.length ? filteredSongs.map(song => `
+                <div class="glass rounded-2xl p-4 flex flex-col justify-between gap-4">
+                  <div>
+                    <div class="flex justify-between text-xs"><span class="px-2 py-0.5 rounded bg-orange-500/15 text-orange-300 font-semibold">${escapeHtml(song.genre)}</span><span class="text-slate-400">${song.duration} sn</span></div>
+                    <h3 class="font-bold text-base mt-2">${escapeHtml(song.title)}</h3>
+                    <p class="text-xs text-slate-400">${escapeHtml(song.artist)}</p>
+                  </div>
+                  <div class="flex gap-2">
+                    <button onclick="openKaraokeStudio('${song.id}', 'solo')" class="flex-1 py-2 rounded-xl bg-kilab-surface border border-kilab-border text-xs font-semibold">Solo</button>
+                    <button onclick="openKaraokeStudio('${song.id}', 'open-duet')" class="flex-1 py-2 rounded-xl orange-btn text-xs font-bold text-white">Düet Aç</button>
+                    <button onclick="openKaraokeStudio('${song.id}', 'group')" class="px-3 py-2 rounded-xl bg-kilab-surface border border-kilab-border text-xs font-semibold">Grup</button>
+                  </div>
+                </div>
+              `).join('') : '<div class="col-span-full glass rounded-2xl p-6 text-center text-xs text-slate-400">Henüz şarkı altyapısı yok. İlk altyapıyı yüklemek için yukarıdan <strong>+ Altyapı Yükle</strong> butonunu kullanabilirsin.</div>'}
+            </div>
+          </section>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 2. PERFORMANCE CARD, FEED & DUETS (7-DAY RULE, UNLIMITED GROUP, PRIVATE)
+    // =========================================================================
+    function renderPerformanceCard(p) {
+      const owner = getUser(p.ownerId), song = getSong(p.songId), me = getCurrentUser();
+      const liked = me && p.likes.includes(me.id), faved = me && p.favorites.includes(me.id);
+      const expired = isDuetExpired(p);
+      const isMyPerf = me && p.ownerId === me.id;
+      const isPinned = me && me.pinnedPerfId === p.id;
+      const canJoinPrivate = !p.isPrivate || (me && (p.ownerId === me.id || p.invitedUserIds.includes(me.id)));
+      const modeLabels = { 'solo': 'Solo', 'open-duet': expired ? 'Süresi Dolmuş Düet' : 'Açık Düet', 'duet': 'Düet', 'group': 'Grup Düeti' };
+
+      return `
+        <article class="glass rounded-2xl p-4 sm:p-5 space-y-3 border ${isPinned ? 'border-orange-400/50' : 'border-kilab-border'}">
+          ${isPinned ? '<div class="text-[10px] font-black uppercase text-orange-400">📌 Başa Sabitlendi</div>' : ''}
+          <div class="flex items-start justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <button onclick="viewUserProfile('${owner.id}')">${avatarHtml(owner)}</button>
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <button onclick="viewUserProfile('${owner.id}')" class="font-bold text-sm hover:underline">${escapeHtml(owner.displayName)}</button>
+                  ${renderBadges(owner)}
+                  ${p.partners.length ? `<span class="text-xs text-orange-400">+${p.partners.length} kişi</span>` : ''}
+                </div>
+                <div class="text-xs text-slate-400">${escapeHtml(p.createdAt)} • ${p.listens} dinlenme ${p.isPrivate ? '• 🔒 Gizli' : ''}</div>
+              </div>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-kilab-surface border border-slate-400/20 text-slate-200">${modeLabels[p.mode]}</span>
+              ${p.mode === 'open-duet' && !expired ? `<span class="px-2 py-0.5 rounded-full text-[10px] bg-orange-500/20 text-orange-300 font-bold">${getRemainingDuetTime(p)}</span>` : ''}
+              <button onclick="openUserActionsModal('${owner.id}')" class="p-1.5 rounded-lg hover:bg-white/10 text-slate-400"><i data-lucide="more-vertical" class="w-4 h-4"></i></button>
+            </div>
+          </div>
+
+          <p class="text-sm text-slate-200">${escapeHtml(p.caption)}</p>
+
+          <div class="bg-kilab-surface rounded-xl p-3.5 border border-kilab-border flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <button onclick="playPerformancePreview('${p.id}')" class="w-10 h-10 rounded-full orange-btn flex items-center justify-center text-white shrink-0"><i data-lucide="play" class="w-4 h-4 fill-current"></i></button>
+              <div class="min-w-0"><div class="font-bold text-sm truncate">${escapeHtml(song.title)}</div><div class="text-xs text-slate-400 truncate">${escapeHtml(song.artist)}</div></div>
+            </div>
+            <div class="flex gap-2">
+              ${(p.mode === 'open-duet' && !expired) || (p.mode === 'group' && canJoinPrivate) ? `
+                <button onclick="openKaraokeStudio('${song.id}', '${p.mode==='group'?'join-group':'join-duet'}', '${p.id}')" class="px-3.5 py-2 rounded-full orange-btn text-white text-xs font-bold">
+                  ${p.mode === 'group' ? 'Gruba Katıl 🎤' : 'Düete Katıl 🎤'}
+                </button>
+              ` : ''}
+              ${isMyPerf && p.isPrivate ? `<button onclick="openInviteToPerfModal('${p.id}')" class="px-3 py-2 rounded-full bg-slate-700 text-xs font-bold">Davet Gönder</button>` : ''}
+              ${isMyPerf ? `<button onclick="togglePinPerf('${p.id}')" class="px-2.5 py-2 rounded-full bg-kilab-card border border-kilab-border text-xs">${isPinned ? 'Sabiti Kaldır' : '📌 Sabitle'}</button><button onclick="deletePerformanceManual('${p.id}')" class="px-2.5 py-2 rounded-full bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs" title="Kaydı Manuel Sil">🗑️</button>` : ''}
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between pt-1 border-t border-white/5 text-xs">
+            <div class="flex items-center gap-3">
+              <button onclick="toggleLike('${p.id}')" class="flex items-center gap-1.5 px-2 py-1 rounded-lg ${liked ? 'text-orange-400 font-bold' : 'text-slate-400'}"><i data-lucide="heart" class="w-4 h-4 ${liked?'fill-current':''}"></i> ${p.likes.length}</button>
+              <button onclick="toggleFavorite('${p.id}')" class="flex items-center gap-1.5 px-2 py-1 rounded-lg ${faved ? 'text-amber-400 font-bold' : 'text-slate-400'}"><i data-lucide="star" class="w-4 h-4 ${faved?'fill-current':''}"></i> Favori</button>
+              <button onclick="openCommentModal('${p.id}')" class="flex items-center gap-1.5 px-2 py-1 rounded-lg text-slate-400"><i data-lucide="message-square" class="w-4 h-4"></i> ${p.comments.length}</button>
+            </div>
+            <div class="flex items-center gap-1.5"><button onclick="openGiftListModal('perf', '${p.id}')" class="px-2.5 py-1.5 rounded-full bg-kilab-surface border border-kilab-border text-slate-300 text-[11px]" title="Gelen Hediyeler">Hediye Listesi</button><button onclick="openGiftModal('${p.ownerId}', '${p.id}')" class="px-3 py-1.5 rounded-full bg-amber-500/15 border border-amber-400/30 text-amber-300 font-semibold">🎁 Hediye (${p.gifts})</button></div>
+          </div>
+        </article>
+      `;
+    }
+
+    function renderFeed(container) {
+      const me = getCurrentUser();
+      const visible = state.performances.filter(p => !isBlocked(p.ownerId) && (!p.isPrivate || (me && (p.ownerId === me.id || p.invitedUserIds.includes(me.id) || p.partners.includes(me.id)))));
+      container.innerHTML = `<div class="max-w-2xl mx-auto space-y-4"><h1 class="text-xl font-black">Topluluk Akışı</h1>${visible.map(renderPerformanceCard).join('')}</div>`;
+    }
+
+    function renderDuetsPage(container) {
+      const me = getCurrentUser();
+      // Only active (< 7 days) open duets appear in Duets section; expired ones only appear in Recordings!
+      const activeOpenDuets = state.performances.filter(p => p.mode === 'open-duet' && !isDuetExpired(p) && !isBlocked(p.ownerId));
+      const groupDuets = state.performances.filter(p => p.mode === 'group' && !isBlocked(p.ownerId) && (!p.isPrivate || (me && (p.ownerId === me.id || p.invitedUserIds.includes(me.id) || p.partners.includes(me.id)))));
+      container.innerHTML = `
+        <div class="space-y-6">
+          <div class="glass rounded-2xl p-5 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 class="text-xl font-black">Düetler & Sınırsız Grup Çalışmaları</h1>
+              <p class="text-xs text-slate-400 mt-1">Açık düetler 7 gün boyunca burada kalır; 7 gün sonra kapanır ve sadece Kayıtlar bölümünde görünür.</p>
+            </div>
+            <div class="flex gap-2">
+              <button onclick="openKaraokeStudio('${state.songs[0] ? state.songs[0].id : ''}', 'open-duet')" class="orange-btn px-4 py-2 rounded-full text-xs font-bold text-white">+ Düet Aç</button>
+              <button onclick="openKaraokeStudio('${state.songs[0] ? state.songs[0].id : ''}', 'group')" class="silver-btn px-4 py-2 rounded-full text-xs">+ Grup Düeti Aç</button>
+            </div>
+          </div>
+          <section><h2 class="text-base font-bold text-orange-300 mb-3">Aktif Açık Düetler (7 Gün İçinde Katıl)</h2><div class="grid md:grid-cols-2 gap-4">${activeOpenDuets.map(renderPerformanceCard).join('') || '<p class="text-xs text-slate-400">Aktif açık düet yok.</p>'}</div></section>
+          <section><h2 class="text-base font-bold text-slate-200 mb-3">Grup Düetleri (Sınırsız Katılım)</h2><div class="grid md:grid-cols-2 gap-4">${groupDuets.map(renderPerformanceCard).join('')}</div></section>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 3. KARAOKE STUDIO (VIP CHECK, AUDIO-ONLY, REVERB/DELAY SLIDERS, PRIVATE)
+    // =========================================================================
+    let studioState = null;
+    function openKaraokeStudio(songId, mode = 'solo', targetPerfId = null) {
+      if (!state.songs.length) { showToast('Önce Altyapı Yükle bölümünden bir şarkı ekleyin!', 'info'); switchTab('upload'); return; }
+      const me = getCurrentUser();
+      if (!me) { openAuthModal('login'); return; }
+      const vip = isUserVip(me);
+      if ((mode === 'solo' || mode === 'group') && !vip) {
+        showToast('Solo ve Grup düeti açmak için VIP üyelik gereklidir! (7 gün ücretsiz deneyebilir veya satın alabilirsin)', 'error');
+        switchTab('shop'); return;
+      }
+
+      const song = getSong(songId);
+      const targetPerf = targetPerfId ? state.performances.find(p => p.id === targetPerfId) : null;
+      studioState = { song, mode, targetPerf, isRecording: false, elapsed: 0, timer: null, meterTimer: null, effect: 'studio' };
+
+      openModal(`
+        <div class="space-y-4">
+          <div class="flex items-center justify-between">
+            <div><span class="text-[11px] font-bold text-orange-400 uppercase">${escapeHtml(mode)} Modu (Sesli Kayıt)</span><h2 class="text-lg font-black">${escapeHtml(song.title)} — ${escapeHtml(song.artist)}</h2></div>
+            <button onclick="closeStudioModal()" class="p-2 rounded-full hover:bg-white/10"><i data-lucide="x" class="w-5 h-5"></i></button>
+          </div>
+
+          <div class="bg-kilab-surface rounded-2xl p-4 border border-kilab-border space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <div class="text-xs font-bold text-orange-300">🎧 Kulaklık Monitörü (Gecikmesiz Kendi Sesin)</div>
+              <button id="studioMonitorToggle" class="px-3 py-1.5 rounded-full text-xs font-bold border ${AudioEngine.monitorEnabled ? 'bg-orange-500/20 border-orange-400 text-orange-300' : 'bg-kilab-card border-kilab-border text-slate-300'}">${AudioEngine.monitorEnabled ? 'Monitör AÇIK' : 'Monitörü Aç'}</button>
+            </div>
+            <div class="h-2 bg-kilab-card rounded-full overflow-hidden"><div id="studioMicMeter" class="h-full bg-gradient-to-r from-orange-500 to-slate-200 transition-all duration-75" style="width:0%"></div></div>
+            <div class="grid sm:grid-cols-2 gap-3 text-xs">
+              <label class="flex justify-between items-center"><span>Reverb (Yankı): <strong id="revVal">${AudioEngine.reverbPct}%</strong></span><input id="studioRevSlider" type="range" min="0" max="100" value="${AudioEngine.reverbPct}" class="w-28 accent-orange-500"/></label>
+              <label class="flex justify-between items-center"><span>Delay (Gecikme): <strong id="delVal">${AudioEngine.delayPct}%</strong></span><input id="studioDelSlider" type="range" min="0" max="100" value="${AudioEngine.delayPct}" class="w-28 accent-slate-300"/></label>
+            </div>
+            <div class="grid grid-cols-3 gap-2">
+              ${EFFECTS_CATALOG.map(fx => `
+                <button data-fx="${fx.id}" class="fx-btn px-2.5 py-2 rounded-xl border text-left text-xs ${studioState.effect===fx.id?'border-orange-400 bg-orange-500/15':'border-kilab-border bg-kilab-card'}">
+                  <div class="font-bold flex justify-between">${escapeHtml(fx.name)} ${fx.vipOnly && !vip ? '🔒' : ''}</div>
+                </button>
+              `).join('')}
+            </div>
+          </div>
+
+          <div class="bg-[#09090d] rounded-2xl p-5 border border-slate-400/15 text-center">
+            <div id="studioTimerDisplay" class="text-xs font-mono text-orange-400 mb-2">00:00 / 00:${String(song.duration).padStart(2,'0')}</div>
+            <div id="studioLyricsBox" class="space-y-1.5 text-base font-bold text-slate-200">${escapeHtml(song.lyrics[0].text)}</div>
+          </div>
+
+          ${(mode === 'group' || mode === 'solo') ? `
+            <label class="flex items-center gap-2 text-xs bg-kilab-surface p-3 rounded-xl border border-kilab-border cursor-pointer">
+              <input id="studioPrivateChk" type="checkbox" class="accent-orange-500" />
+              <span>🔒 <strong>Gizle (Özel Kayıt)</strong> — Sadece benim seçip mesajdan davet ettiklerim katılsın</span>
+            </label>
+          ` : ''}
+
+          <input id="studioCaptionInput" type="text" placeholder="Performans açıklaması..." class="w-full bg-kilab-surface border border-kilab-border rounded-xl px-4 py-2.5 text-sm" />
+          <div class="flex gap-3">
+            <button id="studioRecBtn" class="flex-1 py-3 rounded-xl orange-btn font-bold text-sm text-white">🎤 Kaydı Başlat</button>
+            <button id="studioSaveBtn" class="hidden flex-1 py-3 rounded-xl silver-btn text-sm">Kaydet & Yayınla</button>
+          </div>
+        </div>
+      `);
+
+      document.getElementById('studioMonitorToggle').onclick = async () => {
+        const res = await AudioEngine.enableMicMonitor(!AudioEngine.monitorEnabled);
+        showToast(res.msg, res.ok ? 'success' : 'info');
+        document.getElementById('studioMonitorToggle').textContent = AudioEngine.monitorEnabled ? 'Monitör AÇIK' : 'Monitörü Aç';
+      };
+      document.getElementById('studioRevSlider').oninput = (e) => {
+        document.getElementById('revVal').textContent = e.target.value + '%';
+        AudioEngine.applyCustomParams(Number(e.target.value), AudioEngine.delayPct);
+      };
+      document.getElementById('studioDelSlider').oninput = (e) => {
+        document.getElementById('delVal').textContent = e.target.value + '%';
+        AudioEngine.applyCustomParams(AudioEngine.reverbPct, Number(e.target.value));
+      };
+      document.querySelectorAll('.fx-btn').forEach(btn => {
+        btn.onclick = () => {
+          const fx = EFFECTS_CATALOG.find(f => f.id === btn.dataset.fx);
+          if (fx.vipOnly && !vip) { showToast('Bu efekt VIP üyeler içindir!', 'error'); return; }
+          studioState.effect = fx.id; AudioEngine.applyEffect(fx.id);
+          document.getElementById('studioRevSlider').value = AudioEngine.reverbPct;
+          document.getElementById('revVal').textContent = AudioEngine.reverbPct + '%';
+          document.getElementById('studioDelSlider').value = AudioEngine.delayPct;
+          document.getElementById('delVal').textContent = AudioEngine.delayPct + '%';
+        };
+      });
+      document.getElementById('studioRecBtn').onclick = toggleStudioRecording;
+      document.getElementById('studioSaveBtn').onclick = saveStudioPerformance;
+      lucide.createIcons();
+    }
+
+    function toggleStudioRecording() {
+      if (!studioState) return;
+      const recBtn = document.getElementById('studioRecBtn'), saveBtn = document.getElementById('studioSaveBtn');
+      if (!studioState.isRecording) {
+        studioState.isRecording = true; studioState.elapsed = 0; AudioEngine.startBackingTrack(studioState.song, 0);
+        recBtn.textContent = '⏹ Kaydı Durdur'; saveBtn.classList.add('hidden');
+        studioState.timer = setInterval(() => {
+          studioState.elapsed += 0.25;
+          const t = studioState.elapsed;
+          document.getElementById('studioTimerDisplay').textContent = `00:${String(Math.floor(t)).padStart(2,'0')} / 00:${String(studioState.song.duration).padStart(2,'0')}`;
+          let line = studioState.song.lyrics[0];
+          for (const l of studioState.song.lyrics) if (t >= l.time) line = l;
+          document.getElementById('studioLyricsBox').innerHTML = `<div class="lyric-active text-lg font-black">${escapeHtml(line.text)}</div>`;
+          if (t >= studioState.song.duration) toggleStudioRecording();
+        }, 250);
+        studioState.meterTimer = setInterval(() => {
+          const m = document.getElementById('studioMicMeter');
+          if (m) m.style.width = `${AudioEngine.monitorEnabled ? AudioEngine.getMicLevel() : Math.round(30 + Math.random()*40)}%`;
+        }, 90);
+      } else {
+        studioState.isRecording = false; clearInterval(studioState.timer); clearInterval(studioState.meterTimer); AudioEngine.stopBackingTrack();
+        recBtn.textContent = '🔄 Yeniden Kaydet'; saveBtn.classList.remove('hidden');
+      }
+    }
+
+    function saveStudioPerformance() {
+      const me = getCurrentUser(); if (!me || !studioState) return;
+      const cap = document.getElementById('studioCaptionInput').value.trim() || `${studioState.song.title} performansım`;
+      const privChk = document.getElementById('studioPrivateChk');
+      const isPrivate = privChk ? privChk.checked : false;
+
+      if (studioState.mode === 'join-group' && studioState.targetPerf) {
+        if (!studioState.targetPerf.partners.includes(me.id)) studioState.targetPerf.partners.push(me.id);
+        saveState(); closeStudioModal(); showToast('Grup düetine katıldın!', 'success'); renderApp(); return;
+      }
+      if (studioState.mode === 'join-duet' && studioState.targetPerf) {
+        const np = {
+          id: 'p' + Date.now(), songId: studioState.song.id, mode: 'duet',
+          ownerId: studioState.targetPerf.ownerId, partners: [me.id], isPrivate: false, invitedUserIds: [],
+          effect: studioState.effect, reverbLevel: AudioEngine.reverbPct, delayLevel: AudioEngine.delayPct,
+          caption: cap, createdAtMs: Date.now(), createdAt: 'Az önce', listens: 1, likes: [], favorites: [], gifts: 0, comments: []
+        };
+        state.performances.unshift(np);
+        saveState(); closeStudioModal(); showToast('Düet tamamlandı!', 'success'); switchTab('feed'); return;
+      }
+
+      const newPerf = {
+        id: 'p' + Date.now(), songId: studioState.song.id, mode: studioState.mode,
+        ownerId: me.id, partners: [], isPrivate, invitedUserIds: [],
+        effect: studioState.effect, reverbLevel: AudioEngine.reverbPct, delayLevel: AudioEngine.delayPct,
+        caption: cap, createdAtMs: Date.now(), createdAt: 'Az önce', listens: 1, likes: [], favorites: [], gifts: 0, comments: []
+      };
+      state.performances.unshift(newPerf);
+
+      // Notify all followers when a user opens a duet!
+      if (studioState.mode === 'open-duet' || (studioState.mode === 'group' && !isPrivate)) {
+        state.notifications.unshift({ id: 'n' + Date.now(), text: `${me.displayName} yeni bir düet açtı! (${studioState.song.title})`, time: 'Az önce', read: false });
+      }
+      saveState(); closeStudioModal(); showToast('Kaydın yayınlandı!', 'success'); switchTab('profile');
+    }
+    function closeStudioModal() { if (studioState) { clearInterval(studioState.timer); clearInterval(studioState.meterTimer); studioState = null; } AudioEngine.stopBackingTrack(); closeModal(); }
+
+    // =========================================================================
+    // 4. LIVE STREAM (MIC QUEUE, AUTO-PROMOTE MIC 1, INVITE/APPROVE MIC 2, MODS)
+    // =========================================================================
+    function renderLiveRoomsPage(container) {
+      container.innerHTML = `
+        <div class="space-y-5">
+          <div class="glass rounded-2xl p-5 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 class="text-xl font-black">Canlı Yayın Sahnesi</h1>
+              <p class="text-xs text-slate-400 mt-1">1. Mikrofon boşalınca sıradaki otomatik geçer. 2. Mikrofon için 1. Mikrofondaki kişinin daveti veya onayı gerekir.</p>
+            </div>
+            <button id="createLiveBtn" class="orange-btn px-5 py-2.5 rounded-full text-xs font-bold text-white">+ Canlı Yayın Aç</button>
+          </div>
+          <div class="grid md:grid-cols-2 gap-4">
+            ${state.liveRooms.filter(r => !isBlocked(r.hostId)).length ? state.liveRooms.filter(r => !isBlocked(r.hostId)).map(r => `
+              <div class="glass rounded-2xl p-5 space-y-3">
+                <div class="flex justify-between items-center"><span class="px-2 py-0.5 rounded bg-orange-600 text-[10px] font-black text-white">CANLI • ${r.viewers} İZLEYİCİ</span><button onclick="openReportTargetModal('Canlı Yayın', '${r.id}')" class="text-[11px] text-slate-400 hover:text-rose-400">🚩 Şikayet Et</button></div>
+                <h3 class="font-bold text-base">${escapeHtml(r.title)}</h3>
+                <div class="text-xs text-slate-400">Mik 1: ${r.mic1UserId ? escapeHtml(getUser(r.mic1UserId).displayName) : 'Boş'} • Mik 2: ${r.mic2UserId ? escapeHtml(getUser(r.mic2UserId).displayName) : 'Boş'} • Sıra: ${r.micQueue.length} kişi</div>
+                <button onclick="openLiveRoom('${r.id}')" class="w-full py-2.5 rounded-xl silver-btn text-xs">Yayına Gir</button>
+              </div>
+            `).join('') : '<div class="col-span-full glass rounded-2xl p-6 text-center text-xs text-slate-400">Henüz aktif canlı yayın yok.</div>'}
+          </div>
+        </div>
+      `;
+      document.getElementById('createLiveBtn').onclick = () => {
+        const me = getCurrentUser(); if (!me) { openAuthModal('login'); return; }
+        if (!isUserVip(me)) { showToast('Canlı yayın açmak için VIP üyelik gereklidir.', 'error'); switchTab('shop'); return; }
+        const r = { id: 'r' + Date.now(), title: `${me.displayName} Canlı Sahne`, hostId: me.id, mic1UserId: me.id, mic2UserId: null, micQueue: [], mic2PendingRequests: [], moderators: [], bannedUsers: [], songId: (state.songs[0] && state.songs[0].id) || 'none', viewers: 1, isPlaying: false, currentTime: 0, mic1LocalVolForMic2: 100, mic2LocalVolForMic1: 100, effect: 'pine', messages: [] };
+        state.liveRooms.unshift(r); saveState(); openLiveRoom(r.id);
+      };
+    }
+
+    let activeLiveRoomId = null;
+    function openLiveRoom(roomId) {
+      const r = state.liveRooms.find(x => x.id === roomId), me = getCurrentUser();
+      if (!me) { showToast('Canlı yayınlara girmek için kayıt olmalısın!', 'error'); openAuthModal('signup'); return; }
+      if (!r) return;
+      if (me && r.bannedUsers.includes(me.id)) { showToast('Bu yayından engellendiniz!', 'error'); return; }
+      activeLiveRoomId = roomId; WebRTCClient.joinRoom('live_' + roomId, true); renderLiveRoomModal();
+    }
+
+    function renderLiveRoomModal() {
+      const r = state.liveRooms.find(x => x.id === activeLiveRoomId); if (!r) return;
+      const me = getCurrentUser(), song = getSong(r.songId);
+      const isHost = me && r.hostId === me.id;
+      const isMod = me && (isHost || r.moderators.includes(me.id));
+      const onMic1 = me && r.mic1UserId === me.id;
+      const onMic2 = me && r.mic2UserId === me.id;
+      const inQueue = me && r.micQueue.includes(me.id);
+
+      openModal(`
+        <div class="space-y-4">
+          <div class="flex justify-between items-start gap-2">
+            <div><span class="px-2 py-0.5 rounded bg-orange-600 text-[10px] font-black text-white">CANLI YAYIN</span><h2 class="text-lg font-black mt-1">${escapeHtml(r.title)}</h2></div>
+            <div class="flex gap-2">
+              <button onclick="openReportTargetModal('Canlı Yayın', '${r.id}')" class="px-2.5 py-1 rounded-lg bg-kilab-surface text-[11px] text-rose-300">🚩 Şikayet</button>
+              <button onclick="closeLiveRoomModal()" class="p-1.5 rounded-full hover:bg-white/10"><i data-lucide="x" class="w-5 h-5"></i></button>
+            </div>
+          </div>
+
+          ${r.ghostAdminSpeaking && r.ghostAdminSpeaking.active ? `<div class="bg-emerald-500/15 border border-emerald-500/40 rounded-xl p-3 text-xs font-bold text-emerald-300 flex items-center gap-2 animate-pulse">🎙️ KILAB Yetkili Ses Kanalı Aktif — Yetkili şu an odayla konuşuyor</div>` : ''}
+          ${me && (r.mutedUsers || []).includes(me.id) ? `<div class="bg-rose-500/15 border border-rose-500/40 rounded-xl p-2.5 text-xs font-bold text-rose-300">🔇 Yönetici tarafından bu yayında susturuldun.</div>` : ''}
+          <!-- 2 Microphones -->
+          <div class="grid grid-cols-2 gap-3">
+            <div class="bg-kilab-surface p-3.5 rounded-2xl border border-orange-500/40 space-y-2">
+              <div class="text-[11px] font-bold text-orange-400">1. MİKROFON (ANA)</div>
+              ${r.mic1UserId ? `
+                <div class="flex items-center gap-2">${avatarHtml(getUser(r.mic1UserId), 'w-9 h-9 text-xs')}<div class="text-xs font-bold truncate">${escapeHtml(getUser(r.mic1UserId).displayName)}</div></div>
+                ${onMic1 ? `<button onclick="stepDownMic1('${r.id}')" class="w-full py-1.5 rounded-lg bg-slate-700 text-[11px] font-bold">Dinlenmeye İn (Sıradaki Geçer)</button>` : ''}
+              ` : `<div class="text-xs text-slate-400">Boş</div>`}
+            </div>
+
+            <div class="bg-kilab-surface p-3.5 rounded-2xl border border-slate-400/25 space-y-2">
+              <div class="text-[11px] font-bold text-slate-300">2. MİKROFON (DAVETLİ)</div>
+              ${r.mic2UserId ? `
+                <div class="flex items-center gap-2">${avatarHtml(getUser(r.mic2UserId), 'w-9 h-9 text-xs')}<div class="text-xs font-bold truncate">${escapeHtml(getUser(r.mic2UserId).displayName)}</div></div>
+                ${onMic1 || onMic2 ? `<button onclick="removeMic2('${r.id}')" class="w-full py-1.5 rounded-lg bg-rose-500/20 text-rose-300 text-[11px] font-bold">2. Mikrofondan İndir</button>` : ''}
+              ` : `<div class="text-xs text-slate-400 mb-2">1. Mik onayı / daveti bekliyor</div>
+                ${me && !onMic1 ? `<button onclick="requestMic2('${r.id}')" class="w-full py-1.5 rounded-lg orange-btn text-[11px] font-bold text-white">2. Mikrofon İsteği Gönder</button>` : ''}
+              `}
+            </div>
+          </div>
+
+          <!-- Mic 1 Queue & Mic 2 Approvals -->
+          <div class="bg-kilab-surface p-3 rounded-xl border border-kilab-border space-y-2 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span><strong>Mik 1 Sırası (${r.micQueue.length}):</strong> ${r.micQueue.map(id => escapeHtml(getUser(id).displayName)).join(', ') || 'Kimse yok'}</span>
+              ${me && !onMic1 && !inQueue ? `<button onclick="joinMicQueue('${r.id}')" class="px-3 py-1 rounded-full silver-btn text-[11px]">Mikrofon Sırasına Gir</button>` : ''}
+            </div>
+            ${onMic1 && r.mic2PendingRequests.length ? `
+              <div class="pt-2 border-t border-white/10 space-y-1">
+                <div class="font-bold text-orange-300">2. Mikrofon İstekleri (Onayla):</div>
+                ${r.mic2PendingRequests.map(uid => `
+                  <div class="flex items-center justify-between bg-kilab-card px-2.5 py-1.5 rounded-lg">
+                    <span>${escapeHtml(getUser(uid).displayName)}</span>
+                    <button onclick="approveMic2('${r.id}', '${uid}')" class="px-2.5 py-0.5 rounded bg-orange-600 text-white font-bold">Onayla & Al</button>
+                  </div>
+                `).join('')}
+              </div>
+            ` : ''}
+            ${onMic1 && !r.mic2UserId ? `
+              <div class="pt-2 border-t border-white/10 flex gap-2 items-center">
+                <select id="inviteMic2Select" class="flex-1 bg-kilab-card border border-kilab-border rounded-lg px-2 py-1 text-xs">
+                  ${state.users.filter(u => u.id !== me.id).map(u => `<option value="${u.id}">${escapeHtml(u.displayName)}</option>`).join('')}
+                </select>
+                <button onclick="approveMic2('${r.id}', document.getElementById('inviteMic2Select').value)" class="px-3 py-1 rounded-lg orange-btn text-white font-bold">2. Mikrofona Davet Et</button>
+              </div>
+            ` : ''}
+          </div>
+
+          <!-- Host / Mod Controls -->
+          ${v.ghostAdminSpeaking && v.ghostAdminSpeaking.active ? `<div class="bg-emerald-500/15 border border-emerald-500/40 rounded-xl p-3 text-xs font-bold text-emerald-300 flex items-center gap-2 animate-pulse">🎙️ KILAB Yetkili Ses Kanalı Aktif — Yetkili şu an odayla konuşuyor</div>` : ''}
+          ${me && (v.mutedUsers || []).includes(me.id) ? `<div class="bg-rose-500/15 border border-rose-500/40 rounded-xl p-2.5 text-xs font-bold text-rose-300">🔇 Yönetici tarafından bu odada susturuldun.</div>` : ''}
+          ${isMod ? `
+            <div class="bg-kilab-surface p-3 rounded-xl border border-slate-400/20 flex flex-wrap gap-2 items-center text-xs">
+              <span class="font-bold text-slate-300">Yayın Yönetimi:</span>
+              <select id="liveModTarget" class="bg-kilab-card border border-kilab-border rounded-lg px-2 py-1">
+                ${state.users.filter(u => u.id !== r.hostId).map(u => `<option value="${u.id}">${escapeHtml(u.displayName)}</option>`).join('')}
+              </select>
+              ${isHost ? `<button onclick="toggleLiveMod('${r.id}', document.getElementById('liveModTarget').value)" class="px-2.5 py-1 rounded bg-orange-500/20 text-orange-300 font-bold">Yönetici Yap/Al</button>` : ''}
+              <button onclick="banFromLive('${r.id}', document.getElementById('liveModTarget').value)" class="px-2.5 py-1 rounded bg-rose-500/20 text-rose-300 font-bold">Yayından Engelle</button>
+              <button onclick="const rm=state.liveRooms.find(x=>x.id==='${r.id}'); rm.isLocked=!rm.isLocked; saveState(); renderLiveRoomModal();" class="px-2.5 py-1 rounded bg-slate-700 text-xs font-bold">${r.isLocked ? '🔓 Kilidi Aç' : '🔒 Yayını Kilitle'}</button>
+              <button onclick="const rm=state.liveRooms.find(x=>x.id==='${r.id}'); rm.isHidden=!rm.isHidden; saveState(); renderLiveRoomModal();" class="px-2.5 py-1 rounded bg-slate-700 text-xs font-bold">${r.isHidden ? '👁️ Görünür Yap' : '🙈 Yayını Gizle'}</button>
+            </div>
+          ` : ''}
+
+          <!-- Chat -->
+          <div class="bg-kilab-surface rounded-xl p-3 border border-kilab-border space-y-2">
+            <div class="h-28 overflow-y-auto space-y-1 text-xs">${r.messages.filter(m => !isBlocked(m.userId)).map(m => `<div><strong class="text-orange-400">${escapeHtml(getUser(m.userId).displayName)}:</strong> ${escapeHtml(m.text)}</div>`).join('')}</div>
+            <div class="flex gap-2">
+              <input id="liveChatIn" type="text" placeholder="Sohbete yaz..." class="flex-1 bg-kilab-card border border-kilab-border rounded-lg px-3 py-1.5 text-xs" />
+              <button id="liveChatSend" class="px-3.5 py-1.5 rounded-lg orange-btn text-xs font-bold text-white">Gönder</button>
+              <button onclick="openGiftModal('${r.hostId}', null, '${r.id}')" class="px-3 py-1.5 rounded-lg bg-amber-500/20 text-amber-300 text-xs font-bold">🎁 Hediye</button>
+            </div>
+          </div>
+        </div>
+      `);
+
+      document.getElementById('liveChatSend').onclick = () => {
+        const txt = document.getElementById('liveChatIn').value.trim(); if (!txt || !me) return;
+        if ((r.mutedUsers || []).includes(me.id)) { showToast('Bu yayında susturuldun!', 'error'); return; }
+        r.messages.push({ userId: me.id, text: txt, time: 'Şimdi' }); saveState(); renderLiveRoomModal();
+      };
+      lucide.createIcons();
+    }
+
+    function joinMicQueue(rid) {
+      const r = state.liveRooms.find(x => x.id === rid), me = getCurrentUser(); if (!r || !me) return;
+      if (!r.mic1UserId) { r.mic1UserId = me.id; showToast('1. Mikrofon boştu, doğrudan geçtin!', 'success'); }
+      else if (!r.micQueue.includes(me.id)) { r.micQueue.push(me.id); showToast('Mikrofon sırasına eklendin.', 'info'); }
+      saveState(); renderLiveRoomModal();
+    }
+    function stepDownMic1(rid) {
+      const r = state.liveRooms.find(x => x.id === rid); if (!r) return;
+      r.mic1UserId = r.micQueue.length ? r.micQueue.shift() : null;
+      saveState();
+      showToast(r.mic1UserId ? `1. Mikrofon boşaldı, sıradaki (${getUser(r.mic1UserId).displayName}) geçti!` : '1. Mikrofondan inildi.', 'info');
+      renderLiveRoomModal();
+    }
+    function requestMic2(rid) {
+      const r = state.liveRooms.find(x => x.id === rid), me = getCurrentUser(); if (!r || !me) return;
+      if (!r.mic2PendingRequests.includes(me.id)) r.mic2PendingRequests.push(me.id);
+      saveState(); showToast('2. Mikrofon için 1. Mik onayına istek gönderildi.', 'info'); renderLiveRoomModal();
+    }
+    function approveMic2(rid, uid) {
+      const r = state.liveRooms.find(x => x.id === rid); if (!r || !uid) return;
+      r.mic2UserId = uid; r.mic2PendingRequests = r.mic2PendingRequests.filter(x => x !== uid);
+      saveState(); showToast(`${getUser(uid).displayName} 2. Mikrofona alındı!`, 'success'); renderLiveRoomModal();
+    }
+    function removeMic2(rid) { const r = state.liveRooms.find(x => x.id === rid); if (r) { r.mic2UserId = null; saveState(); renderLiveRoomModal(); } }
+    function toggleLiveMod(rid, uid) {
+      const r = state.liveRooms.find(x => x.id === rid); if (!r) return;
+      if (r.moderators.includes(uid)) r.moderators = r.moderators.filter(x => x !== uid); else r.moderators.push(uid);
+      saveState(); showToast('Yayın yöneticiliği güncellendi.', 'info'); renderLiveRoomModal();
+    }
+    function banFromLive(rid, uid) {
+      const r = state.liveRooms.find(x => x.id === rid); if (!r) return;
+      if (!r.bannedUsers.includes(uid)) r.bannedUsers.push(uid);
+      if (r.mic1UserId === uid) stepDownMic1(rid);
+      if (r.mic2UserId === uid) r.mic2UserId = null;
+      r.micQueue = r.micQueue.filter(x => x !== uid);
+      saveState(); showToast(`${getUser(uid).displayName} yayından engellendi.`, 'error'); renderLiveRoomModal();
+    }
+    function closeLiveRoomModal() { activeLiveRoomId = null; AudioEngine.stopBackingTrack(); closeModal(); }
+
+    // =========================================================================
+    // 5. VOICE CHAT ROOMS (SEPARATE FROM LIVE, 8 VOICE SEATS, MODS & RENAME)
+    // =========================================================================
+    let activeVoiceRoomId = null;
+    function renderVoiceChatPage(container) {
+      container.innerHTML = `
+        <div class="space-y-5">
+          <div class="glass rounded-2xl p-5 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 class="text-xl font-black">Sesli Sohbet Odaları (8 Koltuk)</h1>
+              <p class="text-xs text-slate-400 mt-1">Canlı yayından bağımsız; 8 kişinin aynı anda sesli sohbet ve mesajlaşma yapabileceği odalar.</p>
+            </div>
+            <button id="createVoiceBtn" class="orange-btn px-5 py-2.5 rounded-full text-xs font-bold text-white">+ Sesli Oda Aç</button>
+          </div>
+          <div class="grid md:grid-cols-2 gap-4">
+            ${state.voiceRooms.filter(v => !isBlocked(v.ownerId)).length ? state.voiceRooms.filter(v => !isBlocked(v.ownerId)).map(v => {
+              const occ = v.seats.filter(Boolean).length;
+              return `
+                <div class="glass rounded-2xl p-5 space-y-3">
+                  <div class="flex justify-between text-xs"><span class="px-2 py-0.5 rounded bg-slate-700 text-orange-300 font-bold">${occ}/8 Koltuk Dolu</span><span>Sahip: ${escapeHtml(getUser(v.ownerId).displayName)}</span></div>
+                  <h3 class="font-bold text-base">${escapeHtml(v.title)}</h3>
+                  <button onclick="openVoiceRoom('${v.id}')" class="w-full py-2.5 rounded-xl silver-btn text-xs">Odaya Katıl</button>
+                </div>
+              `;
+            }).join('') : '<div class="col-span-full glass rounded-2xl p-6 text-center text-xs text-slate-400">Henüz sesli sohbet odası yok.</div>'}
+          </div>
+        </div>
+      `;
+      document.getElementById('createVoiceBtn').onclick = () => {
+        const me = getCurrentUser(); if (!me) { openAuthModal('login'); return; }
+        const nv = { id: 'v' + Date.now(), title: `${me.displayName} Sesli Odası`, ownerId: me.id, moderators: [], bannedUsers: [], seats: [me.id, null, null, null, null, null, null, null], mutedSeats: [], lockedSeats: [], messages: [] };
+        state.voiceRooms.unshift(nv); saveState(); openVoiceRoom(nv.id);
+      };
+    }
+
+    function openVoiceRoom(vid) {
+      const v = state.voiceRooms.find(x => x.id === vid), me = getCurrentUser();
+      if (!me) { showToast('Sesli odalara girmek için kayıt olmalısın!', 'error'); openAuthModal('signup'); return; }
+      if (!v) return;
+      if (me && v.bannedUsers.includes(me.id)) { showToast('Bu sesli odadan engellendiniz!', 'error'); return; }
+      activeVoiceRoomId = vid; WebRTCClient.joinRoom('voice_' + vid, true); renderVoiceRoomModal();
+    }
+
+    function renderVoiceRoomModal() {
+      const v = state.voiceRooms.find(x => x.id === activeVoiceRoomId); if (!v) return;
+      const me = getCurrentUser();
+      const isOwner = me && v.ownerId === me.id;
+      const isMod = me && (isOwner || v.moderators.includes(me.id));
+
+      openModal(`
+        <div class="space-y-4">
+          <div class="flex justify-between items-start gap-2">
+            <div><span class="text-[11px] font-bold text-orange-400">8 KOLTUKLU SESLİ SOHBET ODASI</span><h2 class="text-lg font-black">${escapeHtml(v.title)}</h2></div>
+            <button onclick="activeVoiceRoomId=null; WebRTCClient.leaveRoom(); closeModal();" class="p-1.5 rounded-full hover:bg-white/10"><i data-lucide="x" class="w-5 h-5"></i></button>
+          </div>
+
+          ${isMod ? `
+            <div class="bg-kilab-surface p-3 rounded-xl border border-kilab-border flex flex-wrap gap-2 items-center text-xs">
+              <input id="renameVoiceIn" type="text" value="${escapeHtml(v.title)}" class="flex-1 bg-kilab-card border border-kilab-border rounded-lg px-2.5 py-1.5" />
+              <button onclick="renameVoiceRoom('${v.id}')" class="px-3 py-1.5 rounded-lg orange-btn text-white font-bold">Oda Adını Değiştir</button>
+            </div>
+          ` : ''}
+
+          <!-- 8 Voice Seats Grid -->
+          <div class="grid grid-cols-4 gap-2.5">
+            ${v.seats.map((uid, idx) => {
+              const u = uid ? getUser(uid) : null;
+              const locked = v.lockedSeats.includes(idx);
+              return `
+                <div class="bg-kilab-surface border ${u ? 'border-orange-500/40' : 'border-kilab-border'} rounded-2xl p-2.5 text-center space-y-1.5">
+                  ${u ? `
+                    <div class="flex justify-center">${avatarHtml(u, 'w-10 h-10 text-xs')}</div>
+                    <div class="text-[11px] font-bold truncate">${escapeHtml(u.displayName)}</div>
+                    ${me && me.id === uid ? `<button onclick="leaveVoiceSeat('${v.id}', ${idx})" class="text-[10px] text-rose-400 font-bold">Koltuktan İn</button>` : (isMod ? `<button onclick="leaveVoiceSeat('${v.id}', ${idx})" class="text-[10px] text-rose-400">Kaldır</button>` : '<div class="text-[10px] text-orange-400">Konuşuyor</div>')}
+                  ` : `
+                    <div class="w-10 h-10 rounded-full bg-kilab-card mx-auto flex items-center justify-center text-slate-500 text-xs">${locked ? '🔒' : idx + 1}</div>
+                    <button onclick="takeVoiceSeat('${v.id}', ${idx})" class="text-[11px] font-bold text-orange-400 hover:underline">${locked ? 'Kilitli' : 'Koltuğa Otur'}</button>
+                    ${isMod ? `<div><button onclick="toggleLockSeat('${v.id}', ${idx})" class="text-[9px] text-slate-400">${locked ? 'Kilidi Aç' : 'Kilitle'}</button></div>` : ''}
+                  `}
+                </div>
+              `;
+            }).join('')}
+          </div>
+
+          ${isOwner ? `
+            <div class="bg-kilab-surface p-2.5 rounded-xl border border-kilab-border flex gap-2 items-center text-xs">
+              <span class="text-slate-400">Oda Yöneticisi Ata:</span>
+              <select id="voiceModSel" class="flex-1 bg-kilab-card border border-kilab-border rounded-lg px-2 py-1">${state.users.filter(u=>u.id!==v.ownerId).map(u=>`<option value="${u.id}">${escapeHtml(u.displayName)}</option>`).join('')}</select>
+              <button onclick="toggleVoiceMod('${v.id}', document.getElementById('voiceModSel').value)" class="px-3 py-1 rounded bg-orange-600 text-white font-bold">Yönetici Yap/Al</button>
+            </div>
+          ` : ''}
+
+          <!-- Text Chat -->
+          <div class="bg-kilab-surface rounded-xl p-3 border border-kilab-border space-y-2">
+            <div class="h-28 overflow-y-auto space-y-1 text-xs">${v.messages.filter(m => !isBlocked(m.userId)).map(m => `<div><strong class="text-orange-400">${escapeHtml(getUser(m.userId).displayName)}:</strong> ${escapeHtml(m.text)}</div>`).join('')}</div>
+            <div class="flex gap-2">
+              <input id="voiceChatIn" type="text" placeholder="Sesli oda sohbetine yaz..." class="flex-1 bg-kilab-card border border-kilab-border rounded-lg px-3 py-1.5 text-xs" />
+              <button id="voiceChatSend" class="px-3.5 py-1.5 rounded-lg orange-btn text-xs font-bold text-white">Gönder</button>
+              <button onclick="openGiftModal('${v.ownerId}', null, null, '${v.id}')" class="px-3 py-1.5 rounded-lg bg-amber-500/20 text-amber-300 text-xs font-bold">🎁 Hediye</button>
+            </div>
+          </div>
+        </div>
+      `);
+
+      document.getElementById('voiceChatSend').onclick = () => {
+        const txt = document.getElementById('voiceChatIn').value.trim(); if (!txt || !me) return;
+        if ((v.mutedUsers || []).includes(me.id)) { showToast('Bu odada susturuldun!', 'error'); return; }
+        v.messages.push({ userId: me.id, text: txt, time: 'Şimdi' }); saveState(); renderVoiceRoomModal();
+      };
+      lucide.createIcons();
+    }
+
+    function takeVoiceSeat(vid, idx) {
+      const v = state.voiceRooms.find(x => x.id === vid), me = getCurrentUser(); if (!v || !me) return;
+      if (v.lockedSeats.includes(idx)) { showToast('Bu koltuk yönetici tarafından kilitli.', 'error'); return; }
+      v.seats = v.seats.map(s => s === me.id ? null : s);
+      v.seats[idx] = me.id;
+      saveState(); renderVoiceRoomModal();
+    }
+    function leaveVoiceSeat(vid, idx) { const v = state.voiceRooms.find(x => x.id === vid); if (v) { v.seats[idx] = null; saveState(); renderVoiceRoomModal(); } }
+    function toggleLockSeat(vid, idx) { const v = state.voiceRooms.find(x => x.id === vid); if (!v) return; if (v.lockedSeats.includes(idx)) v.lockedSeats = v.lockedSeats.filter(x=>x!==idx); else v.lockedSeats.push(idx); saveState(); renderVoiceRoomModal(); }
+    function renameVoiceRoom(vid) { const v = state.voiceRooms.find(x => x.id === vid); if (!v) return; v.title = document.getElementById('renameVoiceIn').value.trim() || v.title; saveState(); showToast('Oda adı güncellendi!', 'success'); renderVoiceRoomModal(); }
+    function toggleVoiceMod(vid, uid) { const v = state.voiceRooms.find(x => x.id === vid); if (!v) return; if (v.moderators.includes(uid)) v.moderators = v.moderators.filter(x=>x!==uid); else v.moderators.push(uid); saveState(); showToast('Oda yöneticisi güncellendi.', 'info'); renderVoiceRoomModal(); }
+
+    // =========================================================================
+    // 6. VIP & COIN SHOP (7-DAY TRIAL, 110 TL/MO, 1000 TL/YR, COIN PACKS)
+    // =========================================================================
+    function renderShopPage(container) {
+      const me = getCurrentUser();
+      container.innerHTML = `
+        <div class="max-w-4xl mx-auto space-y-6">
+          <div class="glass rounded-3xl p-6 border border-orange-500/30">
+            <h1 class="text-2xl font-black">👑 KILAB VIP & Coin Mağazası</h1>
+            <p class="text-xs text-slate-400 mt-1">İlk 7 gün tüm yeni üyelere ücretsiz VIP deneme! VIP olmadan solo/grup açma ve pro ses efektleri sınırlıdır.</p>
+            <div class="mt-3 text-sm font-bold text-orange-300">Mevcut Durumun: ${me ? getVipLabel(me) : 'Giriş Yap'} • Bakiye: ${me ? me.coins : 0} 🪙</div>
+          </div>
+
+          <div class="grid md:grid-cols-2 gap-4">
+            <div class="glass rounded-2xl p-5 border border-slate-400/20 space-y-3">
+              <div class="text-xs font-bold text-slate-400">AYLIK VIP PAKET</div>
+              <div class="text-3xl font-black text-slate-100">110 TL <span class="text-xs font-normal text-slate-400">/ ay</span></div>
+              <ul class="text-xs text-slate-300 space-y-1"><li>✓ Sınırsız Solo & Grup Düet Açma</li><li>✓ Tüm Pro Reverb & Delay Efektleri</li><li>✓ Canlı Yayın Açma Yetkisi</li></ul>
+              <button onclick="buyVip('monthly')" class="w-full py-2.5 rounded-xl orange-btn text-xs font-bold text-white">Aylık VIP Satın Al (110 TL)</button>
+            </div>
+            <div class="glass rounded-2xl p-5 border border-orange-400/40 space-y-3">
+              <div class="text-xs font-bold text-orange-300">YILLIK VIP PAKET (EN AVANTAJLI)</div>
+              <div class="text-3xl font-black text-orange-300">1.000 TL <span class="text-xs font-normal text-slate-400">/ yıl</span></div>
+              <ul class="text-xs text-slate-300 space-y-1"><li>✓ 320 TL Tasarruf</li><li>✓ Tüm VIP Özellikleri 12 Ay Boyunca Açık</li><li>✓ Profilde Parlak VIP Rozeti</li></ul>
+              <button onclick="buyVip('yearly')" class="w-full py-2.5 rounded-xl silver-btn text-xs">Yıllık VIP Satın Al (1.000 TL)</button>
+            </div>
+          </div>
+
+          <section>
+            <h2 class="text-lg font-bold mb-3">KILAB Coin Paketleri (Hediye Göndermek İçin)</h2>
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+              ${COIN_PACKAGES.map(c => `
+                <div class="glass rounded-2xl p-4 text-center space-y-2 border border-kilab-border hover:border-orange-400 transition">
+                  <div class="text-[10px] font-bold uppercase text-orange-400">${c.tag}</div>
+                  <div class="text-xl font-black">${c.coins} 🪙</div>
+                  <div class="text-sm font-bold text-slate-200">${c.priceTL} TL</div>
+                  <button onclick="buyCoins(${c.coins}, ${c.priceTL})" class="w-full py-2 rounded-xl orange-btn text-xs font-bold text-white">Satın Al</button>
+                </div>
+              `).join('')}
+            </div>
+          </section>
+        </div>
+      `;
+    }
+
+    function buyVip(plan) {
+      const me = getCurrentUser(); if (!me) { openAuthModal('login'); return; }
+      const days = plan === 'yearly' ? 365 : 30;
+      me.vipExpiresAt = Date.now() + days * 24 * 60 * 60 * 1000;
+      me.vipPlan = plan;
+      saveState(); showToast(`${plan === 'yearly' ? 'Yıllık (1.000 TL)' : 'Aylık (110 TL)'} VIP aktif edildi!`, 'success'); renderApp();
+    }
+    function buyCoins(amt, tl) {
+      const me = getCurrentUser(); if (!me) { openAuthModal('login'); return; }
+      me.coins += amt; saveState(); showToast(`${amt} Coins (${tl} TL) hesabına eklendi!`, 'gift'); renderApp();
+    }
+
+    // =========================================================================
+    // 7. PROFILE (TABS: KAYITLAR / DÜETLER / SOLO / FAVORİLER + FRAMES + VERIFY)
+    // =========================================================================
+    let profileSubTab = 'all';
+    function viewUserProfile(uid) {
+      const me = getCurrentUser();
+      if (!me) { showToast('Kullanıcı profillerine bakmak için kayıt olmalısın!', 'error'); openAuthModal('signup'); return; }
+      if (uid && uid !== me.id) {
+        state.profileViews = (state.profileViews || []).filter(v => Date.now() - v.viewedAt < 30 * 86400000);
+        state.profileViews.unshift({ viewerId: me.id, targetId: uid, viewedAt: Date.now() });
+        saveState();
+      }
+      state.viewingUserId = uid; switchTab('profile');
+    }
+
+    function renderProfilePage(container, userId) {
+      if (!userId || !state.users.some(u => u.id === userId)) { container.innerHTML = `<div class="glass rounded-3xl p-8 text-center space-y-3"><h2 class="text-lg font-black">Profilini Görüntülemek İçin Giriş Yap</h2><p class="text-xs text-slate-400">E-posta ile kayıt olarak 7 gün ücretsiz VIP denemeni hemen başlatabilirsin.</p><button onclick="openAuthModal('signup')" class="px-5 py-2.5 rounded-full orange-btn text-xs font-bold text-white">E-posta ile Kayıt Ol</button></div>`; return; }
+      const user = getUser(userId), me = getCurrentUser(), isMe = me && me.id === user.id;
+      if (!isMe && isBlocked(user.id)) {
+        const iBlocked = me && (me.blockedUsers || []).includes(user.id);
+        container.innerHTML = `<div class="glass rounded-3xl p-8 text-center space-y-3"><div class="text-3xl">🚫</div><h2 class="text-lg font-black">Engellenmiş Kullanıcı</h2><p class="text-xs text-slate-400">Engelleme nedeniyle bu kullanıcıya ait profil ve paylaşımlar gizlenmiştir. Önceki ortak düet kayıtların silinmemiştir.</p>${iBlocked ? `<button onclick="unblockUser('${user.id}')" class="px-4 py-2 rounded-full orange-btn text-xs font-bold text-white">Engeli Kaldır</button>` : ''}</div>`;
+        return;
+      }
+      if (user.weeklyFrameExpiresAt && Date.now() >= user.weeklyFrameExpiresAt) {
+        user.weeklyFrameExpiresAt = null; user.weeklyTitle = '';
+        const cf = FRAMES_CATALOG.find(f => f.id === user.activeFrame);
+        if (cf && cf.weekly) user.activeFrame = 'none';
+      }
+      const allMyPerfs = state.performances.filter(p => p.ownerId === user.id || p.partners.includes(user.id));
+      // Sort pinned first!
+      const sortedAll = [...allMyPerfs].sort((a, b) => (b.id === user.pinnedPerfId ? 1 : 0) - (a.id === user.pinnedPerfId ? 1 : 0));
+      const activeDuets = sortedAll.filter(p => (p.mode === 'open-duet' && !isDuetExpired(p)) || p.mode === 'duet' || p.mode === 'group');
+      const soloPerfs = sortedAll.filter(p => p.mode === 'solo');
+      const favPerfs = state.performances.filter(p => user.favPerformances && user.favPerformances.includes(p.id));
+      const activeFrameObj = FRAMES_CATALOG.find(f => f.id === user.activeFrame);
+
+      let displayed = sortedAll;
+      if (profileSubTab === 'duets') displayed = activeDuets;
+      if (profileSubTab === 'solo') displayed = soloPerfs;
+      if (profileSubTab === 'favs') displayed = favPerfs;
+
+      container.innerHTML = `
+        <div class="space-y-5">
+          <div class="glass rounded-3xl overflow-hidden">
+            <div class="h-28 bg-gradient-to-r from-[#c2410c] via-[#111115] to-[#1e293b]"></div>
+            <div class="px-5 sm:px-8 pb-6 -mt-10">
+              <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                <div class="flex items-end gap-4">
+                  <div class="ring-4 ring-kilab-bg rounded-full">${avatarHtml(user, 'w-20 h-20 text-2xl')}</div>
+                  <div>
+                    <div class="flex items-center gap-2 flex-wrap"><h1 class="text-xl font-black">${escapeHtml(user.displayName)}</h1>${renderBadges(user)}</div>
+                    <p class="text-xs text-slate-400">@${escapeHtml(user.username)}</p>
+                    ${user.weeklyTitle && user.weeklyFrameExpiresAt && Date.now() < user.weeklyFrameExpiresAt ? `<div class="mt-1 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-[11px] font-black text-amber-300">🌟 ${escapeHtml(user.weeklyTitle)} • ${Math.max(1, Math.ceil((user.weeklyFrameExpiresAt - Date.now()) / 86400000))} gün</div>` : ''}
+                    ${activeFrameObj && activeFrameObj.emblem && !(user.weeklyTitle && user.weeklyFrameExpiresAt && Date.now() < user.weeklyFrameExpiresAt) ? `<span class="inline-block mt-1 px-2.5 py-0.5 rounded-full bg-orange-500/15 border border-orange-400/30 text-[11px] font-bold text-orange-300">${escapeHtml(activeFrameObj.emblem)}</span>` : ''}
+                  </div>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                  ${isMe ? `
+                    <button onclick="openEditProfileModal()" class="px-3.5 py-2 rounded-full bg-kilab-card border border-kilab-border text-xs font-semibold">Profil & Çerçeve</button>
+                    <button onclick="openProfileViewersModal()" class="px-3.5 py-2 rounded-full bg-kilab-card border border-kilab-border text-xs font-semibold">👁️ Profilime Bakanlar</button>
+                    <button onclick="openAccountSettingsModal()" class="px-3.5 py-2 rounded-full bg-kilab-card border border-rose-500/30 text-rose-300 text-xs font-semibold">⚙️ Gizlilik & Hesap</button>
+                    ${user.verified === 'none' ? `<button onclick="openVerifyApplyModal()" class="px-3.5 py-2 rounded-full orange-btn text-xs font-bold text-white">${user.verifiedRequested ? 'Başvuru İnceleniyor' : 'Verified Tik Başvurusu'}</button>` : ''}
+                  ` : `
+                    <button onclick="toggleFollow('${user.id}')" class="px-4 py-2 rounded-full orange-btn text-xs font-bold text-white">${me && user.followers.includes(me.id) ? 'Takip Ediliyor' : 'Takip Et'}</button>
+                    <button onclick="openGiftModal('${user.id}')" class="px-3.5 py-2 rounded-full bg-amber-500/20 border border-amber-400/30 text-amber-300 text-xs font-bold">🎁 Hediye Gönder</button>
+                    <button onclick="openUserActionsModal('${user.id}')" class="px-3.5 py-2 rounded-full bg-kilab-card border border-rose-500/30 text-rose-300 text-xs font-semibold">Engelle / Şikayet</button>
+                  `}
+                </div>
+              </div>
+              <p class="text-sm text-slate-300 mt-3">${escapeHtml(user.bio)}</p>
+              <div class="mt-3 flex flex-wrap items-center gap-3 text-xs">
+                <button onclick="openGiftListModal('user', '${user.id}')" class="px-3 py-1.5 rounded-full bg-amber-500/15 border border-amber-400/30 text-amber-300 font-bold">🎁 Toplam ${user.giftsReceived || 0} Hediye (Listeyi Gör)</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap gap-2">
+            ${[['all', `Kayıtlar (${sortedAll.length})`], ['duets', `Düetler (${activeDuets.length})`], ['solo', `Solo Performans (${soloPerfs.length})`], ['favs', `Favoriler (${favPerfs.length})`]].map(([id, lbl]) => `
+              <button onclick="profileSubTab='${id}'; renderApp();" class="px-4 py-2 rounded-xl text-xs font-bold ${profileSubTab===id ? 'orange-btn text-white' : 'bg-kilab-card border border-kilab-border text-slate-300'}">${lbl}</button>
+            `).join('')}
+          </div>
+
+          <div class="grid md:grid-cols-2 gap-4">${displayed.map(renderPerformanceCard).join('') || '<p class="text-xs text-slate-400">Bu bölümde henüz kayıt yok.</p>'}</div>
+        </div>
+      `;
+    }
+
+    function openVerifyApplyModal() {
+      const me = getCurrentUser(); if (!me) return;
+      openModal(`
+        <div class="space-y-4">
+          <div class="flex justify-between items-center"><h3 class="text-lg font-black">Doğrulama (Tik) Başvurusu</h3><button onclick="closeModal()" class="p-1.5 rounded-full hover:bg-white/10"><i data-lucide="x" class="w-5 h-5"></i></button></div>
+          <p class="text-xs text-slate-400">Tikler sadece adminler tarafından verilir: Yeşil (Doğrulanmış Kullanıcı), Mavi (Resmi Sanatçı), Siyah (Resmi Admin).</p>
+          <textarea id="verifyNoteIn" rows="3" placeholder="Sanatçı profili veya doğrulama açıklamanı yaz..." class="w-full bg-kilab-surface border border-kilab-border rounded-xl p-3 text-xs">${escapeHtml(me.verifyNote)}</textarea>
+          <button onclick="submitVerifyApp()" class="w-full py-2.5 rounded-xl orange-btn text-xs font-bold text-white">Başvuruyu Gönder</button>
+        </div>
+      `);
+      lucide.createIcons();
+    }
+    function submitVerifyApp() {
+      const me = getCurrentUser(); if (!me) return;
+      me.verifyNote = document.getElementById('verifyNoteIn').value.trim();
+      me.verifiedRequested = true; saveState(); closeModal(); showToast('Doğrulama başvurun admin paneline iletildi!', 'success'); renderApp();
+    }
+
+    // =========================================================================
+    // 8. UPLOADER (SMULE-STYLE SPACEBAR SYNC) & MESSAGES / INVITES / AUTH
+    // =========================================================================
+    let uploadDraft = { audioUrl: null, audioName: '', duration: 35, rawLyrics: 'Birinci satır burada başlar\nİkinci satır nakarata gider\nBirlikte söyleyelim bu şarkıyı', syncedLines: [], currentSyncIdx: 0, isPlaying: false, elapsed: 0, timer: null, audioEl: null };
+    function renderUploadPage(container) {
+      container.innerHTML = `
+        <div class="max-w-3xl mx-auto glass rounded-2xl p-6 space-y-4">
+          <h1 class="text-xl font-black">Karaoke Altyapısı Yükle (Boşluk Tuşu ile Zamanla)</h1>
+          <div class="flex flex-wrap gap-3 items-center">
+            <label class="cursor-pointer px-4 py-2 rounded-xl bg-kilab-surface border border-kilab-border text-xs font-bold">MP3 / WAV Seç<input id="uploadAudioInput" type="file" accept="audio/*" class="hidden"/></label>
+            <button id="uploadDemoAudioBtn" class="px-3 py-2 rounded-xl bg-white/5 text-xs">Test Altyapısı Kullan</button>
+            <span id="uploadAudioStatus" class="text-xs text-orange-400">${escapeHtml(uploadDraft.audioName || 'Ses seçilmedi')}</span>
+          </div>
+          <textarea id="uploadLyricsTextarea" rows="4" class="w-full bg-kilab-surface border border-kilab-border rounded-xl p-3 text-xs">${escapeHtml(uploadDraft.rawLyrics)}</textarea>
+          <div class="flex flex-wrap gap-2 items-center">
+            <button id="prepareSyncBtn" class="px-3.5 py-2 rounded-xl bg-slate-700 text-xs font-bold">Sözleri Hazırla</button>
+            <button id="syncStartStopBtn" class="px-4 py-2 rounded-xl orange-btn text-xs font-bold text-white">▶ Başlat</button>
+            <button id="syncSpaceTapBtn" class="px-4 py-2 rounded-xl silver-btn text-xs">⎵ Boşluk Tuşu (İşaretle)</button>
+            <span id="syncClock" class="font-mono text-xs text-orange-400 ml-auto">0.0 sn</span>
+          </div>
+          <div id="syncLinesList" class="space-y-1 max-h-40 overflow-y-auto"></div>
+          <div class="grid sm:grid-cols-2 gap-3">
+            <input id="uploadTitleInput" placeholder="Şarkı Adı *" class="bg-kilab-surface border border-kilab-border rounded-xl px-3 py-2 text-xs"/>
+            <input id="uploadArtistInput" placeholder="Şarkıcı Adı *" class="bg-kilab-surface border border-kilab-border rounded-xl px-3 py-2 text-xs"/>
+          </div>
+          <button id="saveUploadedSongBtn" class="w-full py-3 rounded-xl orange-btn text-sm font-bold text-white">Kataloğa Kaydet</button>
+        </div>
+      `;
+      if (!uploadDraft.syncedLines.length) prepareSyncLines(); else renderSyncLinesList();
+      document.getElementById('uploadAudioInput').onchange = (e) => { const f = e.target.files[0]; if (f) { uploadDraft.audioUrl = URL.createObjectURL(f); uploadDraft.audioName = f.name; document.getElementById('uploadAudioStatus').textContent = '✓ ' + f.name; } };
+      document.getElementById('uploadDemoAudioBtn').onclick = () => { uploadDraft.audioUrl = 'DEMO'; uploadDraft.audioName = 'Ornek_Altyapi.mp3'; document.getElementById('uploadAudioStatus').textContent = '✓ Örnek Altyapı'; };
+      document.getElementById('prepareSyncBtn').onclick = () => { uploadDraft.rawLyrics = document.getElementById('uploadLyricsTextarea').value; prepareSyncLines(); };
+      document.getElementById('syncStartStopBtn').onclick = toggleSyncPlayback;
+      document.getElementById('syncSpaceTapBtn').onclick = stampCurrentSyncLine;
+      document.getElementById('saveUploadedSongBtn').onclick = saveUploadedSong;
+    }
+    function prepareSyncLines() { uploadDraft.syncedLines = uploadDraft.rawLyrics.split('\n').map(l=>l.trim()).filter(Boolean).map(text=>({ time: null, part: '1', text })); uploadDraft.currentSyncIdx = 0; uploadDraft.elapsed = 0; renderSyncLinesList(); }
+    function renderSyncLinesList() { const b = document.getElementById('syncLinesList'); if (b) b.innerHTML = uploadDraft.syncedLines.map((l, i) => `<div class="flex justify-between px-3 py-1.5 rounded-lg text-xs ${i===uploadDraft.currentSyncIdx?'bg-orange-500/20 text-orange-200':'bg-kilab-surface text-slate-400'}"><span>${escapeHtml(l.text)}</span><span>${l.time!==null?l.time+'s':'—'}</span></div>`).join(''); }
+    function toggleSyncPlayback() {
+      const btn = document.getElementById('syncStartStopBtn');
+      if (!uploadDraft.isPlaying) {
+        if (!uploadDraft.audioName) { showToast('Önce ses seç!', 'error'); return; }
+        uploadDraft.isPlaying = true; btn.textContent = '⏹ Durdur';
+        if (uploadDraft.audioUrl && uploadDraft.audioUrl !== 'DEMO') { uploadDraft.audioEl = new Audio(uploadDraft.audioUrl); uploadDraft.audioEl.play().catch(()=>{}); }
+        else AudioEngine.startBackingTrack({ bpm: 105, baseFreq: 261.63 }, 0);
+        uploadDraft.timer = setInterval(() => { uploadDraft.elapsed += 0.1; const c = document.getElementById('syncClock'); if (c) c.textContent = uploadDraft.elapsed.toFixed(1) + ' sn'; }, 100);
+      } else { uploadDraft.isPlaying = false; clearInterval(uploadDraft.timer); if (uploadDraft.audioEl) uploadDraft.audioEl.pause(); AudioEngine.stopBackingTrack(); btn.textContent = '▶ Başlat'; }
+    }
+    function stampCurrentSyncLine() {
+      if (!uploadDraft.isPlaying || uploadDraft.currentSyncIdx >= uploadDraft.syncedLines.length) return;
+      uploadDraft.syncedLines[uploadDraft.currentSyncIdx].time = Number(uploadDraft.elapsed.toFixed(1));
+      uploadDraft.currentSyncIdx++; renderSyncLinesList();
+    }
+    window.addEventListener('keydown', (e) => { if (state.activeTab === 'upload' && uploadDraft.isPlaying && e.code === 'Space' && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') { e.preventDefault(); stampCurrentSyncLine(); } });
+    function saveUploadedSong() {
+      const me = getCurrentUser(); if (!me) { openAuthModal('login'); return; }
+      const title = document.getElementById('uploadTitleInput').value.trim(), artist = document.getElementById('uploadArtistInput').value.trim();
+      if (!title || !artist) { showToast('Şarkı adı ve sanatçı zorunlu.', 'error'); return; }
+      const nid = 's' + Date.now();
+      if (uploadDraft.audioUrl && uploadDraft.audioUrl !== 'DEMO') runtimeAudioUrls[nid] = uploadDraft.audioUrl;
+      state.songs.unshift({ id: nid, title, artist, genre: 'Pop', duration: 35, bpm: 105, baseFreq: 261.63, uploadedBy: me.id, lyrics: uploadDraft.syncedLines.map((l,i)=>({ time: l.time ?? i*4+1, part: '1', text: l.text })) });
+      saveState(); showToast('Şarkı eklendi!', 'success'); switchTab('explore');
+    }
+
+    function renderMessagesPage(container) {
+      const me = getCurrentUser(); if (!me) { container.innerHTML = `<div class="glass p-8 rounded-2xl text-center">Mesajlar için giriş yap.</div>`; return; }
+      const contacts = state.users.filter(u => u.id !== me.id && !isBlocked(u.id));
+      const activeId = state.activeChatUserId || (contacts[0] && contacts[0].id);
+      const thread = activeId ? state.messages.filter(m => (m.from === me.id && m.to === activeId) || (m.from === activeId && m.to === me.id)) : [];
+      thread.forEach(m => { if (m.to === me.id) { m.read = true; m.status = 'read'; } }); saveState();
+      const otherUser = activeId ? getUser(activeId) : null;
+      const allowBlue = (!me.privacy || me.privacy.readReceipts !== false) && (!otherUser || !otherUser.privacy || otherUser.privacy.readReceipts !== false);
+      container.innerHTML = `
+        <div class="glass rounded-2xl overflow-hidden grid md:grid-cols-3 min-h-[440px]">
+          <div class="border-r border-kilab-border p-3 space-y-1 bg-kilab-surface/60">
+            ${contacts.length ? contacts.map(c => `<button onclick="state.activeChatUserId='${c.id}'; renderApp();" class="w-full flex items-center gap-2 p-2.5 rounded-xl text-left ${c.id===activeId?'bg-orange-500/20 border border-orange-500/30':''}">${avatarHtml(c,'w-8 h-8 text-xs')}<span class="text-xs font-bold">${escapeHtml(c.displayName)}</span></button>`).join('') : '<p class="text-xs text-slate-400 p-3">Henüz mesajlaşabileceğin üye yok.</p>'}
+          </div>
+          <div class="md:col-span-2 flex flex-col">
+            <div class="flex-1 p-4 space-y-2 overflow-y-auto max-h-80">
+              ${thread.length ? thread.map(m => {
+                const inv = m.invitePerfId ? state.performances.find(p => p.id === m.invitePerfId) : null;
+                let tickHtml = '';
+                if (m.from === me.id) {
+                  if (m.status === 'read' && allowBlue) tickHtml = '<span class="text-sky-300 font-black ml-1.5" title="Görüldü">✓✓</span>';
+                  else if (m.status === 'delivered' || m.status === 'read') tickHtml = '<span class="text-slate-200 font-bold ml-1.5" title="İletildi">✓✓</span>';
+                  else tickHtml = '<span class="text-slate-300/70 ml-1.5" title="Gönderildi">✓</span>';
+                }
+                return `<div class="flex ${m.from===me.id?'justify-end':'justify-start'}"><div class="max-w-[78%] p-3 rounded-2xl text-xs ${m.from===me.id?'orange-btn text-white':'bg-kilab-surface border border-kilab-border'}">
+                  <div>${escapeHtml(m.text)} ${tickHtml}</div>
+                  ${inv ? `<button onclick="openKaraokeStudio('${inv.songId}', '${inv.mode==='group'?'join-group':'join-duet'}', '${inv.id}')" class="mt-2 px-3 py-1 rounded-lg silver-btn text-[11px]">Davetli Düete Katıl 🎤</button>` : ''}
+                </div></div>`;
+              }).join('') : '<p class="text-xs text-slate-400 text-center py-8">Henüz mesaj yok.</p>'}
+            </div>
+            <div class="p-3 border-t border-kilab-border flex gap-2"><input id="dmIn" placeholder="Mesaj yaz..." class="flex-1 bg-kilab-surface border border-kilab-border rounded-xl px-3 py-2 text-xs"/><button id="dmSend" class="px-4 py-2 rounded-xl orange-btn text-xs font-bold text-white">Gönder</button></div>
+          </div>
+        </div>
+      `;
+      document.getElementById('dmSend').onclick = () => { const t = document.getElementById('dmIn').value.trim(); if (!t || !activeId) return; const tu = getUser(activeId); state.messages.push({ id: 'm'+Date.now(), from: me.id, to: activeId, text: t, time: 'Şimdi', read: false, status: tu && tu.isOnline ? 'delivered' : 'sent', invitePerfId: null }); saveState(); renderApp(); };
+    }
+
+    function openInviteToPerfModal(perfId) {
+      const me = getCurrentUser(), p = state.performances.find(x => x.id === perfId); if (!me || !p) return;
+      openModal(`
+        <div class="space-y-3">
+          <h3 class="text-lg font-black">Gizli Düete Mesajla Davet Gönder</h3>
+          <div class="space-y-2">${state.users.filter(u => u.id !== me.id).map(u => `<div class="flex justify-between items-center bg-kilab-surface p-3 rounded-xl text-xs"><span>${escapeHtml(u.displayName)} (@${escapeHtml(u.username)})</span><button onclick="sendPerfInvite('${p.id}', '${u.id}')" class="px-3 py-1 rounded-lg orange-btn text-white font-bold">Davet Et</button></div>`).join('')}</div>
+        </div>
+      `);
+    }
+    function sendPerfInvite(perfId, uid) {
+      const me = getCurrentUser(), p = state.performances.find(x => x.id === perfId); if (!me || !p) return;
+      if (!p.invitedUserIds.includes(uid)) p.invitedUserIds.push(uid);
+      state.messages.push({ id: 'm'+Date.now(), from: me.id, to: uid, text: 'Seni gizli grup/solo performansıma davet ettim!', time: 'Şimdi', read: false, invitePerfId: perfId });
+      saveState(); closeModal(); showToast(`${getUser(uid).displayName} adlı kişiye mesajdan davet gönderildi!`, 'success');
+    }
+
+    function renderNotificationsPage(container) {
+      state.notifications.forEach(n => n.read = true); saveState(); updateNavHighlights();
+      container.innerHTML = `<div class="max-w-2xl mx-auto glass rounded-2xl p-5 space-y-2.5"><h1 class="text-xl font-black">Bildirimler</h1>${state.notifications.length ? state.notifications.map(n=>`<div class="bg-kilab-surface p-3 rounded-xl text-xs flex justify-between"><span>${escapeHtml(n.text)}</span><span class="text-slate-400">${escapeHtml(n.time)}</span></div>`).join('') : '<p class="text-xs text-slate-400 py-4 text-center">Henüz bildiriminiz yok.</p>'}</div>`;
+    }
+
+    function toggleLike(pid) { const me = getCurrentUser(); if (!me) { openAuthModal('login'); return; } const p = state.performances.find(x=>x.id===pid); if (p) { if (p.likes.includes(me.id)) p.likes=p.likes.filter(x=>x!==me.id); else p.likes.push(me.id); saveState(); renderApp(); } }
+    function toggleFavorite(pid) { const me = getCurrentUser(); if (!me) { openAuthModal('login'); return; } const p = state.performances.find(x=>x.id===pid); if (p) { if (p.favorites.includes(me.id)) { p.favorites=p.favorites.filter(x=>x!==me.id); me.favPerformances=me.favPerformances.filter(x=>x!==pid); } else { p.favorites.push(me.id); me.favPerformances.push(pid); } saveState(); showToast('Favoriler güncellendi', 'info'); renderApp(); } }
+    function togglePinPerf(pid) { const me = getCurrentUser(); if (!me) return; me.pinnedPerfId = me.pinnedPerfId === pid ? null : pid; saveState(); renderApp(); }
+    function playPerformancePreview(pid) { const p = state.performances.find(x=>x.id===pid); if (!p) return; p.listens++; saveState(); AudioEngine.startBackingTrack(getSong(p.songId), 0); showToast('Kayıt çalınıyor...', 'info'); setTimeout(()=>AudioEngine.stopBackingTrack(), 7000); }
+    function toggleFollow(uid) { const me = getCurrentUser(), u = getUser(uid); if (!me) return; if (u.followers.includes(me.id)) { u.followers=u.followers.filter(x=>x!==me.id); me.following=me.following.filter(x=>x!==uid); } else { u.followers.push(me.id); me.following.push(uid); } saveState(); renderApp(); }
+
+    function getDailyStarsRemaining(u) {
+      if (!u) return 0;
+      const today = new Date().toISOString().slice(0, 10);
+      if (u.dailyStarsDate !== today) { u.dailyStarsDate = today; u.dailyStarsUsed = 0; }
+      return Math.max(0, 20 - (u.dailyStarsUsed || 0));
+    }
+    function openGiftModal(uid, pid=null, rid=null, vid=null) {
+      const me = getCurrentUser(); if (!me) { openAuthModal('login'); return; }
+      const inv = me.giftInventory || {};
+      const starsLeft = getDailyStarsRemaining(me);
+      openModal(`<div class="space-y-3"><div class="flex justify-between"><h3 class="font-black">Hediye Gönder (Bakiye: ${me.coins} 🪙)</h3><button onclick="closeModal()"><i data-lucide="x" class="w-5 h-5"></i></button></div><p class="text-[11px] text-slate-400">Her gün ücretsiz <strong class="text-amber-300">20 ⭐ Yıldız</strong> veya çantandaki / Coin ile alabileceğin hediyeleri gönderebilirsin.</p><div class="grid grid-cols-2 sm:grid-cols-4 gap-2">${GIFT_CATALOG.map(g=>{
+        if (g.dailyFree) {
+          return `<button onclick="sendGift('${uid}','${g.id}','${pid||''}','${rid||''}','${vid||''}')" class="bg-kilab-surface p-3 rounded-xl border border-amber-400/50 hover:border-amber-300 text-center"><div class="text-2xl">${g.icon}</div><div class="text-xs font-bold">${g.name}</div><div class="text-[11px] ${starsLeft>0?'text-emerald-400 font-bold':'text-rose-400'}">${starsLeft>0 ? 'Ücretsiz: '+starsLeft+'/20' : 'Bugün Bitti (0/20)'}</div></button>`;
+        }
+        const owned = inv[g.id] || 0;
+        return `<button onclick="sendGift('${uid}','${g.id}','${pid||''}','${rid||''}','${vid||''}')" class="bg-kilab-surface p-3 rounded-xl border ${owned>0?'border-orange-500/60':'border-kilab-border'} hover:border-orange-400 text-center"><div class="text-2xl">${g.icon}</div><div class="text-xs font-bold">${g.name}</div><div class="text-[11px] ${owned>0?'text-emerald-400 font-bold':'text-amber-400'}">${owned>0 ? 'Çantanda: '+owned+' adet' : g.cost+' 🪙'}</div></button>`;
+      }).join('')}</div></div>`);
+      lucide.createIcons();
+    }
+    function sendGift(uid, gid, pid, rid, vid) {
+      const me = getCurrentUser(), g = GIFT_CATALOG.find(x=>x.id===gid), t = getUser(uid); if (!me||!g) return;
+      if (g.dailyFree) {
+        const rem = getDailyStarsRemaining(me);
+        if (rem <= 0) { showToast('Bugünkü 20 ücretsiz Yıldız hakkın doldu! Yarın yenilenecek.', 'error'); return; }
+        me.dailyStarsUsed = (me.dailyStarsUsed || 0) + 1;
+      } else {
+        me.giftInventory = me.giftInventory || {};
+        if ((me.giftInventory[gid] || 0) > 0) {
+          me.giftInventory[gid] -= 1;
+        } else {
+          if (me.coins < g.cost) { showToast('Yetersiz Coin! Mağazadan yükleyebilirsin.', 'error'); return; }
+          me.coins -= g.cost;
+        }
+      }
+      t.giftsReceived = (t.giftsReceived || 0) + 1;
+      t.receivedGifts = t.receivedGifts || {};
+      t.receivedGifts[gid] = (t.receivedGifts[gid] || 0) + 1;
+      if (pid) {
+        const p = state.performances.find(x=>x.id===pid);
+        if (p) { p.gifts = (p.gifts || 0) + 1; p.giftCounts = p.giftCounts || {}; p.giftCounts[gid] = (p.giftCounts[gid] || 0) + 1; }
+      }
+      if (rid) { const r = state.liveRooms.find(x=>x.id===rid); if (r) r.messages.push({ userId: me.id, text: `${g.icon} ${g.name} hediyesi gönderdi!`, time: 'Şimdi' }); }
+      if (vid) { const v = state.voiceRooms.find(x=>x.id===vid); if (v) v.messages.push({ userId: me.id, text: `${g.icon} ${g.name} hediyesi gönderdi!`, time: 'Şimdi' }); }
+      saveState(); closeModal(); showToast(`${t.displayName} adlı kişiye ${g.icon} ${g.name} gönderildi!`, 'gift');
+      if (activeLiveRoomId) renderLiveRoomModal(); else if (activeVoiceRoomId) renderVoiceRoomModal(); else renderApp();
+    }
+    function openGiftListModal(kind, id) {
+      let counts = {}, title = 'Gelen Hediyeler';
+      if (kind === 'user') { const u = getUser(id); counts = u.receivedGifts || {}; title = `${u.displayName} — Gelen Hediyeler (${u.giftsReceived || 0})`; }
+      else { const p = state.performances.find(x=>x.id===id); counts = (p && p.giftCounts) || {}; title = `Kayıt Hediyeleri (${p ? p.gifts : 0})`; }
+      const rows = Object.keys(counts).filter(k => counts[k] > 0).map(gid => {
+        const g = GIFT_CATALOG.find(x => x.id === gid) || { icon: '🎁', name: gid };
+        return `<div class="flex justify-between items-center bg-kilab-surface p-3 rounded-xl text-xs"><span>${g.icon} <strong>${escapeHtml(g.name)}</strong></span><span class="font-bold text-amber-400">x${counts[gid]}</span></div>`;
+      }).join('');
+      openModal(`<div class="space-y-3"><div class="flex justify-between"><h3 class="font-black">${escapeHtml(title)}</h3><button onclick="closeModal()"><i data-lucide="x" class="w-5 h-5"></i></button></div><div class="space-y-2">${rows || '<p class="text-xs text-slate-400">Henüz hediye alınmamış.</p>'}</div></div>`);
+      lucide.createIcons();
+    }
+
+    function openCommentModal(pid) {
+      const p = state.performances.find(x=>x.id===pid); if (!p) return;
+      openModal(`<div class="space-y-3"><h3 class="font-black">Yorumlar</h3><div class="space-y-1.5 max-h-48 overflow-y-auto">${p.comments.map(c=>`<div class="bg-kilab-surface p-2.5 rounded-xl text-xs"><strong>${escapeHtml(getUser(c.userId).displayName)}:</strong> ${escapeHtml(c.text)}</div>`).join('')||'<p class="text-xs text-slate-400">Henüz yorum yok.</p>'}</div><div class="flex gap-2"><input id="cIn" class="flex-1 bg-kilab-surface border border-kilab-border rounded-xl px-3 py-2 text-xs" placeholder="Yorum..."/><button onclick="const me=getCurrentUser(),v=document.getElementById('cIn').value.trim(); if(me&&v){ state.performances.find(x=>x.id==='${pid}').comments.push({userId:me.id,text:v,time:'Şimdi'}); saveState(); openCommentModal('${pid}'); }" class="px-4 py-2 rounded-xl orange-btn text-xs font-bold text-white">Gönder</button></div></div>`);
+    }
+
+    function openEditProfileModal() {
+      const me = getCurrentUser(); if (!me) return;
+      openModal(`
+        <div class="space-y-3">
+          <h3 class="text-lg font-black">Profil & Kazanılan Çerçeveler</h3>
+          <input id="epName" value="${escapeHtml(me.displayName)}" class="w-full bg-kilab-surface border border-kilab-border rounded-xl px-3 py-2 text-sm"/>
+          <textarea id="epBio" rows="2" class="w-full bg-kilab-surface border border-kilab-border rounded-xl px-3 py-2 text-sm">${escapeHtml(me.bio)}</textarea>
+          <div class="text-xs font-bold text-orange-300">Kazanılan Yarışma Çerçevesi Seç (Satın alınmaz, mücadelelerle kazanılır):</div>
+          <select id="epFrame" class="w-full bg-kilab-surface border border-kilab-border rounded-xl px-3 py-2 text-xs">
+            <option value="none">Çerçeve Yok</option>
+            ${me.earnedFrames.map(fid => { const f = FRAMES_CATALOG.find(x=>x.id===fid); return f ? `<option value="${f.id}" ${me.activeFrame===f.id?'selected':''}>${escapeHtml(f.name)}</option>` : ''; }).join('')}
+          </select>
+          <button onclick="const m=getCurrentUser(); m.displayName=document.getElementById('epName').value.trim()||m.displayName; m.bio=document.getElementById('epBio').value.trim(); m.activeFrame=document.getElementById('epFrame').value; saveState(); closeModal(); renderApp();" class="w-full py-2.5 rounded-xl orange-btn text-xs font-bold text-white">Kaydet</button>
+        </div>
+      `);
+    }
+
+    function unblockUser(uid) {
+      const m = getCurrentUser(); if (!m) return;
+      m.blockedUsers = (m.blockedUsers || []).filter(x => x !== uid);
+      saveState(); showToast('Engel kaldırıldı.', 'info'); renderApp();
+    }
+    function deletePerformanceManual(pid) {
+      const m = getCurrentUser(); if (!m) return;
+      state.performances = state.performances.filter(p => !(p.id === pid && p.ownerId === m.id));
+      saveState(); showToast('Kayıt manuel olarak silindi.', 'info'); renderApp();
+    }
+    function openProfileViewersModal() {
+      const m = getCurrentUser(); if (!m) return;
+      const myPriv = !m.privacy || m.privacy.showProfileViews !== false;
+      const now = Date.now();
+      const views = (state.profileViews || []).filter(v => v.targetId === m.id && now - v.viewedAt < 30 * 86400000);
+      const visibleViews = myPriv ? views.filter(v => { const vu = getUser(v.viewerId); return !vu.privacy || vu.privacy.showProfileViews !== false; }) : [];
+      openModal(`
+        <div class="space-y-3">
+          <div class="flex justify-between items-center"><h3 class="text-lg font-black">👁️ Profilime Bakanlar (Son 30 Gün)</h3><button onclick="closeModal()" class="p-1.5 rounded-full hover:bg-white/10"><i data-lucide="x" class="w-5 h-5"></i></button></div>
+          ${myPriv ? `
+            <div class="space-y-2 max-h-64 overflow-y-auto">
+              ${visibleViews.length ? visibleViews.map(v => {
+                const vu = getUser(v.viewerId);
+                return `<div class="flex justify-between items-center bg-kilab-surface p-2.5 rounded-xl text-xs">
+                  <button onclick="viewUserProfile('${vu.id}')" class="flex items-center gap-2 font-bold hover:underline">${avatarHtml(vu, 'w-7 h-7 text-[10px]')}<span>${escapeHtml(vu.displayName)} (@${escapeHtml(vu.username)})</span></button>
+                  <span class="text-slate-400 text-[10px]">${new Date(v.viewedAt).toLocaleDateString('tr-TR')}</span>
+                </div>`;
+              }).join('') : '<p class="text-xs text-slate-400 py-4 text-center">Son 30 günde profiline bakan henüz yok.</p>'}
+            </div>
+          ` : '<p class="text-xs text-amber-300 bg-amber-500/10 p-3 rounded-xl">Gizlilik ayarından profil ziyaretlerini kapattığın için sana bakanları göremezsin (ve baktığın kişiler de seni görmez).</p>'}
+        </div>
+      `);
+      lucide.createIcons();
+    }
+    function togglePrivacySetting(key) {
+      const m = getCurrentUser(); if (!m) return;
+      m.privacy = m.privacy || { showOnlineStatus: true, readReceipts: true, showProfileViews: true };
+      m.privacy[key] = m.privacy[key] === false ? true : false;
+      saveState(); openAccountSettingsModal(); renderApp();
+    }
+    function openAccountSettingsModal() {
+      const m = getCurrentUser(); if (!m) return;
+      m.privacy = m.privacy || { showOnlineStatus: true, readReceipts: true, showProfileViews: true };
+      openModal(`
+        <div class="space-y-4">
+          <div class="flex justify-between items-center"><h3 class="text-lg font-black">Gizlilik & Hesap Ayarları</h3><button onclick="closeModal()" class="p-1.5 rounded-full hover:bg-white/10"><i data-lucide="x" class="w-5 h-5"></i></button></div>
+          <div class="bg-kilab-surface p-3.5 rounded-xl border border-kilab-border text-xs space-y-2.5">
+            <div class="font-bold text-orange-300">🔒 Gizlilik Tercihleri</div>
+            <label class="flex items-center justify-between cursor-pointer"><span>🟢 Çevrimiçi (Yeşil Işık) Durumum</span><input type="checkbox" onchange="togglePrivacySetting('showOnlineStatus')" ${m.privacy.showOnlineStatus !== false ? 'checked' : ''} class="accent-orange-500"/></label>
+            <label class="flex items-center justify-between cursor-pointer"><span>✓✓ Mesaj Okundu Bilgisi (Mavi Tik)</span><input type="checkbox" onchange="togglePrivacySetting('readReceipts')" ${m.privacy.readReceipts !== false ? 'checked' : ''} class="accent-orange-500"/></label>
+            <label class="flex items-center justify-between cursor-pointer"><span>👁️ Profilime Bakanları Gör / Baktığım Görünsün</span><input type="checkbox" onchange="togglePrivacySetting('showProfileViews')" ${m.privacy.showProfileViews !== false ? 'checked' : ''} class="accent-orange-500"/></label>
+          </div>
+          <div class="bg-kilab-surface p-3.5 rounded-xl border border-amber-500/30 text-xs space-y-2">
+            <div class="font-bold text-amber-300">⏸️ Hesabı Dondur (30 Gün Süreli)</div>
+            <p class="text-slate-400">Hesabın gizlenir. 30 gün içinde tekrar giriş yapmazsan hesabın otomatik olarak kalıcı silinir. Giriş yaptığında dondurma kalkar.</p>
+            <button onclick="freezeMyAccount()" class="w-full py-2 rounded-xl bg-amber-500/20 text-amber-300 font-bold">Hesabımı 30 Günlük Dondur</button>
+          </div>
+          <div class="bg-kilab-surface p-3.5 rounded-xl border border-rose-500/40 text-xs space-y-2">
+            <div class="font-bold text-rose-400">🗑️ Hesabı Kalıcı Olarak Sil</div>
+            <p class="text-slate-400">Hesabın ve profilin anında kalıcı olarak silinir. Bu işlem geri alınamaz.</p>
+            <button onclick="deleteMyAccountPermanent()" class="w-full py-2 rounded-xl bg-rose-600 text-white font-bold">Hesabımı Kalıcı Sil</button>
+          </div>
+        </div>
+      `);
+      lucide.createIcons();
+    }
+    function freezeMyAccount() {
+      const m = getCurrentUser(); if (!m) return;
+      m.frozenAt = Date.now();
+      m.freezeExpiresAt = Date.now() + 30 * 86400000;
+      state.currentUserId = null;
+      saveState(); closeModal();
+      showToast('Hesabın donduruldu. 30 gün girmezsen otomatik silinecek.', 'info');
+      renderApp();
+    }
+    function deleteMyAccountPermanent() {
+      const m = getCurrentUser(); if (!m) return;
+      state.users = state.users.filter(u => u.id !== m.id);
+      state.currentUserId = null;
+      saveState(); closeModal();
+      showToast('Hesabın kalıcı olarak silindi.', 'info');
+      renderApp();
+    }
+    function openUserActionsModal(uid) {
+      openModal(`<div class="space-y-3"><h3 class="font-black">${escapeHtml(getUser(uid).displayName)}</h3><p class="text-[11px] text-slate-400">Engellediğinde bu kişiye dair profil, yayın, oda ve yorumları görmezsin; ancak birlikte yaptığınız düet kayıtları otomatik silinmez.</p><button onclick="const m=getCurrentUser(); if(m&&!m.blockedUsers.includes('${uid}')) m.blockedUsers.push('${uid}'); saveState(); closeModal(); showToast('Kullanıcı engellendi — Ortak düetler korundu','info'); renderApp();" class="w-full py-2.5 rounded-xl bg-rose-500/20 text-rose-300 text-xs font-bold">🚫 Profili Engelle</button><button onclick="openReportTargetModal('Kullanıcı', '${uid}')" class="w-full py-2.5 rounded-xl bg-kilab-surface border border-kilab-border text-xs font-bold">🚩 Şikayet Et</button></div>`);
+    }
+    function openReportTargetModal(type, tid) {
+      openModal(`<div class="space-y-3"><h3 class="font-black">Şikayet & Feedback / İstek</h3><input id="repR" placeholder="Konu / Sebep" class="w-full bg-kilab-surface border border-kilab-border rounded-xl px-3 py-2 text-xs"/><textarea id="repD" rows="3" placeholder="Detay yazın..." class="w-full bg-kilab-surface border border-kilab-border rounded-xl px-3 py-2 text-xs"></textarea><button onclick="const m=getCurrentUser(),r=document.getElementById('repR').value.trim(),d=document.getElementById('repD').value.trim(); if(r){ state.reports.unshift({id:'rep'+Date.now(),reporterId:m?m.id:'misafir',targetType:'${type}',targetId:'${tid}',reason:r,detail:d,status:'Bekliyor',createdAt:new Date().toISOString().slice(0,10)}); saveState(); closeModal(); showToast('Admin paneline iletildi!','success'); }" class="w-full py-2.5 rounded-xl orange-btn text-xs font-bold text-white">Gönder</button></div>`);
+    }
+
+    function openAuthModal(mode = 'login') {
+      openModal(`
+        <div class="space-y-3">
+          <h3 class="text-lg font-black">${mode === 'login' ? 'KILAB Giriş' : 'Sadece E-posta ile Kayıt Ol (7 Gün Ücretsiz VIP!)'}</h3>
+          ${mode === 'signup' ? `<input id="aName" placeholder="Ad Soyad" class="w-full bg-kilab-surface border border-kilab-border rounded-xl px-3 py-2 text-sm"/><input id="aUser" placeholder="Kullanıcı Adı" class="w-full bg-kilab-surface border border-kilab-border rounded-xl px-3 py-2 text-sm"/>` : ''}
+          <input id="aEmail" type="email" placeholder="E-posta Adresi *" class="w-full bg-kilab-surface border border-kilab-border rounded-xl px-3 py-2 text-sm"/>
+          <input id="aPass" type="password" placeholder="Şifre *" class="w-full bg-kilab-surface border border-kilab-border rounded-xl px-3 py-2 text-sm"/>
+          <button id="aSub" class="w-full py-2.5 rounded-xl orange-btn text-sm font-bold text-white">${mode === 'login' ? 'Giriş Yap' : 'E-posta ile Kayıt Ol'}</button>
+          <div class="text-center text-xs text-slate-400">${mode==='login' ? '<button onclick="openAuthModal(\'signup\')" class="text-orange-400 font-bold">Kayıt Ol</button>' : '<button onclick="openAuthModal(\'login\')" class="text-orange-400 font-bold">Giriş Yap</button>'}</div>
+        </div>
+      `);
+      document.getElementById('aSub').onclick = () => {
+        const email = document.getElementById('aEmail').value.trim().toLowerCase(), pass = document.getElementById('aPass').value;
+        if (!email || !email.includes('@') || !pass) { showToast('Geçerli bir e-posta ve şifre girin.', 'error'); return; }
+        if (mode === 'login') {
+          const u = state.users.find(x => x.email.toLowerCase() === email && x.password === pass);
+          if (!u) { showToast('E-posta veya şifre hatalı!', 'error'); return; }
+          if (u.frozenAt) { u.frozenAt = null; u.freezeExpiresAt = null; showToast('Hesap dondurma iptal edildi, hoş geldin!', 'success'); }
+          u.isOnline = true; u.lastActiveAt = Date.now();
+          state.currentUserId = u.id; saveState(); closeModal(); renderApp();
+        } else {
+          if (state.users.some(x => x.email.toLowerCase() === email)) { showToast('Bu e-posta zaten kayıtlı!', 'error'); return; }
+          const dn = document.getElementById('aName').value.trim() || email.split('@')[0];
+          const un = (document.getElementById('aUser').value.trim() || email.split('@')[0]).toLowerCase();
+          const maxUid = state.users.reduce((mx, u) => Math.max(mx, Number(u.uid || 1000000000)), 1000000000);
+          const nextUid = String(maxUid + 1);
+          let devId = 'DEV-' + Math.random().toString(36).slice(2,8).toUpperCase();
+          try { devId = localStorage.getItem('kilab_device_id') || devId; } catch (e) {}
+          const nu = {
+            id: 'u'+Date.now(), uid: nextUid, username: un, displayName: dn, email, password: pass,
+            ip: `78.180.${Math.floor(Math.random()*200)}.${Math.floor(Math.random()*200)}`, deviceId: devId, joinDate: new Date().toISOString().slice(0,10),
+            vipTrialEndsAt: Date.now() + SEVEN_DAYS_MS, vipExpiresAt: null, vipPlan: 'trial',
+            bio: 'KILAB’da yeni ses!', avatarBg: 'from-[#ea580c] to-[#334155]', initials: dn.slice(0,2).toUpperCase(),
+            verified: 'none', verifiedRequested: false, verifyNote: '', banned: false, banExpiresAt: null, banReason: '',
+            isOnline: true, lastActiveAt: Date.now(), privacy: { showOnlineStatus: true, readReceipts: true, showProfileViews: true }, coins: 100, giftsReceived: 0, giftInventory: {}, receivedGifts: {}, followers: [], following: [], blockedUsers: [], favPerformances: [], pinnedPerfId: null, earnedFrames: [], activeFrame: 'none'
+          };
+          state.users.push(nu); state.currentUserId = nu.id; saveState(); closeModal();
+          showToast('E-posta ile kayıt tamamlandı! 7 gün ücretsiz VIP denemen başladı.', 'success'); renderApp();
+        }
+      };
+    }
+
+    function openModal(html) { document.getElementById('modalCard').innerHTML = html; document.getElementById('modalRoot').classList.remove('hidden'); }
+    function closeModal() { document.getElementById('modalRoot').classList.add('hidden'); }
+    document.getElementById('modalRoot').onclick = (e) => { if (e.target.id === 'modalRoot') { if (studioState) closeStudioModal(); else if (activeLiveRoomId) closeLiveRoomModal(); else { activeVoiceRoomId=null; WebRTCClient.leaveRoom(); closeModal(); } } };
+
+    document.getElementById('logoHomeBtn').onclick = () => { state.viewingUserId = null; switchTab('explore'); };
+    document.getElementById('openShopBtn').onclick = () => switchTab('shop');
+    document.getElementById('openFeedbackBtn').onclick = () => openReportTargetModal('Feedback / İstek', 'platform');
+    document.getElementById('headerNotifBtn').onclick = () => switchTab('notifications');
+    document.getElementById('dismissAnnouncementBtn').onclick = () => { state.announcementDismissedText = state.announcement.text; saveState(); renderAnnouncement(); };
+    document.getElementById('globalSearchInput').oninput = (e) => { state.searchQuery = e.target.value; if (state.activeTab !== 'explore') state.activeTab = 'explore'; renderApp(); };
+    document.querySelectorAll('.nav-tab, .mobile-bottom-tab').forEach(b => { b.onclick = () => { if (b.dataset.tab==='profile') state.viewingUserId=null; switchTab(b.dataset.tab); }; });
+    document.getElementById('mobileNavList').innerHTML = document.getElementById('sidebarNav').innerHTML;
+    document.getElementById('mobileNavList').querySelectorAll('.nav-tab').forEach(b => { b.onclick = () => { if (b.dataset.tab==='profile') state.viewingUserId=null; switchTab(b.dataset.tab); }; });
+    document.getElementById('mobileMenuBtn').onclick = () => document.getElementById('mobileDrawer').classList.remove('hidden');
+    document.getElementById('closeMobileDrawer').onclick = () => document.getElementById('mobileDrawer').classList.add('hidden');
+
+    window.onload = () => { renderApp(); lucide.createIcons(); };
+  </script>
+</body>
+</html>

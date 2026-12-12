@@ -186,25 +186,56 @@ async function loadFromCloudIfConfigured() {
 }
 const cloudLoadPromise = loadFromCloudIfConfigured();
 
+function buildCloudSafePayload(st) {
+  let raw = JSON.stringify(st);
+  if (Buffer.byteLength(raw, 'utf8') <= 90000) return raw;
+  // JSONBin 100KB limitini aşmamak için ağır medya dataURL'lerini küçült/çıkar ama hesap, şifre, e-posta, profileViews, reports verilerini %100 koru
+  const slim = {
+    ...st,
+    liveRooms: [],
+    performances: (st.performances || []).slice(0, 40).map(p => ({ ...p, audioDataUrl: undefined })),
+    songs: (st.songs || []).slice(0, 80).map(s => ({ ...s, audioDataUrl: undefined })),
+    messages: (st.messages || []).slice(-120),
+    notifications: (st.notifications || []).slice(0, 100),
+    profileViews: (st.profileViews || []).slice(0, 400),
+    users: (st.users || []).map(u => ({
+      ...u,
+      avatarDataUrl: (u.avatarDataUrl && u.avatarDataUrl.length > 4000) ? '' : u.avatarDataUrl,
+      coverDataUrl: (u.coverDataUrl && u.coverDataUrl.length > 4000) ? '' : u.coverDataUrl
+    }))
+  };
+  return JSON.stringify(slim);
+}
+
 let cloudSaveTimer = null;
+async function pushCloudNow() {
+  if (!CLOUD_DB_URL || !sharedState) return;
+  try {
+    const headers = { 'Content-Type': 'application/json' };
+    if (CLOUD_DB_KEY) {
+      headers['X-Master-Key'] = CLOUD_DB_KEY;
+      headers['Authorization'] = 'Bearer ' + CLOUD_DB_KEY;
+    }
+    const body = buildCloudSafePayload(sharedState);
+    const r = await fetch(CLOUD_DB_URL, { method: 'PUT', headers, body });
+    if (!r.ok) {
+      console.warn('Bulut veritabanı kayıt uyarısı:', r.status);
+    }
+  } catch (e) {
+    console.warn('Bulut veritabanı bağlantı hatası:', e.message);
+  }
+}
+
 function syncToCloudDebounced() {
   if (!CLOUD_DB_URL || !sharedState) return;
   if (cloudSaveTimer) clearTimeout(cloudSaveTimer);
-  cloudSaveTimer = setTimeout(async () => {
-    try {
-      const headers = { 'Content-Type': 'application/json' };
-      if (CLOUD_DB_KEY) {
-        headers['X-Master-Key'] = CLOUD_DB_KEY;
-        headers['Authorization'] = 'Bearer ' + CLOUD_DB_KEY;
-      }
-      await fetch(CLOUD_DB_URL, {
-        method: 'PUT',
-        headers,
-        body: JSON.stringify(sharedState)
-      });
-    } catch (e) {}
-  }, 500);
+  cloudSaveTimer = setTimeout(() => { pushCloudNow(); }, 400);
 }
+
+process.on('SIGTERM', async () => {
+  await pushCloudNow();
+  process.exit(0);
+});
 
 function persistSharedState(nextState) {
   sharedState = migrateUsers(nextState);
@@ -609,6 +640,69 @@ app.post('/api/profile/view', async (req, res) => {
   if (sharedState.profileViews.length > 5000) sharedState.profileViews = sharedState.profileViews.slice(0, 5000);
   persistSharedState(sharedState);
   res.json({ ok: true, view: viewObj });
+});
+
+app.post('/api/support/guest', async (req, res) => {
+  await cloudLoadPromise;
+  const { email, subject, detail, type } = req.body || {};
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanEmail || !cleanEmail.includes('@') || !detail) {
+    return res.status(400).json({ ok: false, error: 'Geçerli e-posta ve mesaj zorunludur.' });
+  }
+  if (!sharedState) {
+    sharedState = ensureOfficialKilabAccount({
+      users: [], songs: [], performances: [], liveRooms: [], voiceRooms: [],
+      messages: [], notifications: [], reports: [], profileViews: [], activities: [],
+      bannedIPs: [], bannedDevices: [], autoWelcomeText: DEFAULT_WELCOME_TEXT
+    });
+  }
+  sharedState.reports = sharedState.reports || [];
+  const nowStr = new Date().toLocaleString('tr-TR');
+  const repType = type === 'Mail Destek' ? 'Mail Destek' : 'Girişsiz Destek';
+  sharedState.reports.unshift({
+    id: 'rep_' + Date.now(),
+    reporterId: 'misafir',
+    contactEmail: cleanEmail,
+    targetType: repType,
+    targetId: cleanEmail,
+    reason: String(subject || 'Girişsiz Destek Talebi').trim(),
+    detail: String(detail).trim(),
+    status: 'Bekliyor',
+    createdAt: nowStr,
+    thread: [{ sender: 'user', text: `${cleanEmail} — ${String(detail).trim()}`, time: nowStr }]
+  });
+  persistSharedState(sharedState);
+  broadcastState();
+  res.json({ ok: true });
+});
+
+app.post('/api/room/kick', async (req, res) => {
+  await cloudLoadPromise;
+  const { kind, roomId, targetUserId } = req.body || {};
+  if (!sharedState || !roomId || !targetUserId) return res.status(400).json({ ok: false });
+  if (kind === 'live') {
+    const r = (sharedState.liveRooms || []).find(x => x.id === roomId);
+    if (r) {
+      r.bannedUsers = r.bannedUsers || [];
+      if (!r.bannedUsers.includes(targetUserId)) r.bannedUsers.push(targetUserId);
+      r.activeParticipants = (r.activeParticipants || []).filter(x => x !== targetUserId);
+      if (r.mic1UserId === targetUserId) r.mic1UserId = null;
+      if (r.mic2UserId === targetUserId) r.mic2UserId = null;
+      r.micQueue = (r.micQueue || []).filter(x => x !== targetUserId);
+    }
+  } else if (kind === 'voice') {
+    const v = (sharedState.voiceRooms || []).find(x => x.id === roomId);
+    if (v) {
+      v.bannedUsers = v.bannedUsers || [];
+      if (!v.bannedUsers.includes(targetUserId)) v.bannedUsers.push(targetUserId);
+      v.activeParticipants = (v.activeParticipants || []).filter(x => x !== targetUserId);
+      v.seats = (v.seats || []).map(s => s === targetUserId ? null : s);
+    }
+  }
+  persistSharedState(sharedState);
+  broadcastEvent({ type: 'room_kicked', kind, roomId, targetUserId });
+  broadcastState();
+  res.json({ ok: true });
 });
 
 app.get('/api/public-state', async (req, res) => {

@@ -519,6 +519,7 @@ app.post('/api/auth/register', rateLimit(15, 60000), async (req, res) => {
   sharedState.users = [...users, newUser];
   persistSharedState(sharedState);
   broadcastState();
+  pushCloudNow().catch(() => {});
   res.json({ ok: true, user: sanitizeUserForPublic(newUser, newUser.id) });
 });
 
@@ -808,8 +809,33 @@ app.post('/api/reports', rateLimit(20, 60000), async (req, res) => {
     });
   }
   persistSharedState(sharedState);
+  pushCloudNow().catch(() => {});
   broadcastState();
   res.json({ ok: true });
+});
+
+app.post('/api/reports/reply', rateLimit(25, 60000), async (req, res) => {
+  await cloudLoadPromise;
+  const { reportId, text } = req.body || {};
+  const cleanTxt = String(text || '').trim();
+  if (!reportId || !cleanTxt || !sharedState || !Array.isArray(sharedState.reports)) {
+    return res.status(400).json({ ok: false, error: 'Geçersiz yanıt.' });
+  }
+  const r = sharedState.reports.find(x => x.id === reportId);
+  if (!r) return res.status(404).json({ ok: false, error: 'Kayıt bulunamadı.' });
+  if (r.status === 'Çözüldü' || r.status === 'Kapatıldı') {
+    return res.status(403).json({ ok: false, error: 'Bu talep kapatılmıştır.' });
+  }
+  const nowStr = new Date().toLocaleString('tr-TR');
+  r.thread = r.thread || [{ sender: 'user', text: r.detail || r.reason || '', time: r.createdAt || nowStr }];
+  r.thread.push({ sender: 'user', text: cleanTxt, time: nowStr });
+  r.userFollowUp = cleanTxt;
+  r.updatedAt = nowStr;
+  r.status = 'Bekliyor';
+  persistSharedState(sharedState);
+  pushCloudNow().catch(() => {});
+  broadcastState();
+  res.json({ ok: true, report: r });
 });
 
 app.post('/api/support/inbound-email', async (req, res) => {
@@ -1064,12 +1090,14 @@ app.post('/api/state', async (req, res) => {
   }
   if (sharedState && Array.isArray(sharedState.reports) && !fromAdmin) {
     const incReps = Array.isArray(incoming.reports) ? incoming.reports : [];
-    const incRepIds = new Set(incReps.map(r => r.id));
-    const preservedReps = sharedState.reports.filter(r => !incRepIds.has(r.id) && r.reporterId !== viewerId);
-    incoming.reports = [...incReps, ...preservedReps];
+    const existingIds = new Set(sharedState.reports.map(r => r.id));
+    const brandNewReps = incReps.filter(r => r && r.id && !existingIds.has(r.id));
+    // Mevcut şikayetlerin durumunu (Çözüldü/Kapatıldı) ve admin yanıtlarını normal istemci asla geri alamaz!
+    incoming.reports = [...brandNewReps, ...sharedState.reports];
   }
 
   persistSharedState(incoming);
+  if (fromAdmin) pushCloudNow().catch(() => {});
   broadcastState();
   res.json({ ok: true });
 });

@@ -280,10 +280,14 @@ function buildCloudSafePayload(st) {
 }
 
 let cloudSaveTimer = null;
+function trNowStr() {
+  return new Date().toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
 async function pushCloudNow() {
   if (SUPABASE_URL && SUPABASE_KEY && sharedState) {
     try {
-      await fetch(`${SUPABASE_URL}/rest/v1/kilab_state`, {
+      const r = await fetch(`${SUPABASE_URL}/rest/v1/kilab_state`, {
         method: 'POST',
         headers: {
           'apikey': SUPABASE_KEY,
@@ -293,6 +297,10 @@ async function pushCloudNow() {
         },
         body: JSON.stringify({ id: 'main', data: sharedState, updated_at: new Date().toISOString() })
       });
+      if (!r.ok) {
+        const errTxt = await r.text().catch(() => '');
+        console.warn('Supabase kayıt uyarısı:', r.status, errTxt.slice(0, 200));
+      }
     } catch (e) { console.warn('Supabase kayıt hatası:', e.message); }
   }
   if (!CLOUD_DB_URL || !sharedState) return;
@@ -313,7 +321,7 @@ async function pushCloudNow() {
 }
 
 function syncToCloudDebounced() {
-  if (!CLOUD_DB_URL || !sharedState) return;
+  if (((!SUPABASE_URL || !SUPABASE_KEY) && !CLOUD_DB_URL) || !sharedState) return;
   if (cloudSaveTimer) clearTimeout(cloudSaveTimer);
   cloudSaveTimer = setTimeout(() => { pushCloudNow(); }, 400);
 }
@@ -554,6 +562,7 @@ app.post('/api/auth/login', rateLimit(20, 60000), async (req, res) => {
   user.lastActiveAt = Date.now();
   recordUserNetwork(user, ip, deviceId);
   persistSharedState(sharedState);
+  pushCloudNow().catch(() => {});
   broadcastState();
   res.json({ ok: true, user: sanitizeUserForPublic(user, user.id) });
 });
@@ -598,6 +607,7 @@ app.post('/api/auth/update-profile', async (req, res) => {
     u.passwordHash = hashPassword(String(newPassword).trim());
   }
   persistSharedState(sharedState);
+  pushCloudNow().catch(() => {});
   broadcastState();
   res.json({ ok: true, user: sanitizeUserForPublic(u, u.id) });
 });
@@ -744,7 +754,7 @@ app.post('/api/support/guest', rateLimit(10, 60000), async (req, res) => {
     });
   }
   sharedState.reports = sharedState.reports || [];
-  const nowStr = new Date().toLocaleString('tr-TR');
+  const nowStr = trNowStr();
   const repType = type === 'Mail Destek' ? 'Mail Destek' : 'Girişsiz Destek';
   sharedState.reports.unshift({
     id: 'rep_' + Date.now(),
@@ -782,32 +792,20 @@ app.post('/api/reports', rateLimit(20, 60000), async (req, res) => {
   const rid = reporterId || 'misafir';
   const tType = String(targetType || 'Feedback / İstek');
   const tId = String(targetId || 'platform');
-  const nowStr = new Date().toLocaleString('tr-TR');
+  const nowStr = trNowStr();
   const finalReason = cleanReason || cleanDetail.slice(0, 45);
-  const existing = sharedState.reports.find(x =>
-    x.reporterId === rid && x.targetType === tType && String(x.targetId || '') === tId &&
-    x.status !== 'Çözüldü' && x.status !== 'Kapatıldı'
-  );
-  if (existing) {
-    existing.thread = existing.thread || [{ sender: 'user', text: (existing.reason ? existing.reason + ': ' : '') + (existing.detail || ''), time: existing.createdAt || nowStr }];
-    existing.thread.push({ sender: 'user', text: finalReason + (cleanDetail ? ' — ' + cleanDetail : ''), time: nowStr });
-    existing.detail = (existing.detail ? existing.detail + '\n' : '') + finalReason + (cleanDetail ? ': ' + cleanDetail : '');
-    existing.updatedAt = nowStr;
-    existing.status = 'Bekliyor';
-  } else {
-    sharedState.reports.unshift({
-      id: 'rep_' + Date.now(),
-      reporterId: rid,
-      contactEmail: contactEmail ? String(contactEmail).trim().toLowerCase() : undefined,
-      targetType: tType,
-      targetId: tId,
-      reason: finalReason,
-      detail: cleanDetail,
-      status: 'Bekliyor',
-      createdAt: nowStr,
-      thread: [{ sender: 'user', text: finalReason + (cleanDetail ? ' — ' + cleanDetail : ''), time: nowStr }]
-    });
-  }
+  sharedState.reports.unshift({
+    id: 'rep_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+    reporterId: rid,
+    contactEmail: contactEmail ? String(contactEmail).trim().toLowerCase() : undefined,
+    targetType: tType,
+    targetId: tId,
+    reason: finalReason,
+    detail: cleanDetail,
+    status: 'Bekliyor',
+    createdAt: nowStr,
+    thread: [{ sender: 'user', text: finalReason + (cleanDetail ? ' — ' + cleanDetail : ''), time: nowStr }]
+  });
   persistSharedState(sharedState);
   pushCloudNow().catch(() => {});
   broadcastState();
@@ -826,8 +824,13 @@ app.post('/api/reports/reply', rateLimit(25, 60000), async (req, res) => {
   if (r.status === 'Çözüldü' || r.status === 'Kapatıldı') {
     return res.status(403).json({ ok: false, error: 'Bu talep kapatılmıştır.' });
   }
-  const nowStr = new Date().toLocaleString('tr-TR');
+  const nowStr = trNowStr();
   r.thread = r.thread || [{ sender: 'user', text: r.detail || r.reason || '', time: r.createdAt || nowStr }];
+  const lastMsg = r.thread[r.thread.length - 1];
+  const isMailOrGuest = r.targetType === 'Mail Destek' || r.targetType === 'Girişsiz Destek';
+  if (!isMailOrGuest && lastMsg && lastMsg.sender === 'user') {
+    return res.status(400).json({ ok: false, error: 'Yönetici yanıtı gelmeden yeni mesaj gönderemezsiniz.' });
+  }
   r.thread.push({ sender: 'user', text: cleanTxt, time: nowStr });
   r.userFollowUp = cleanTxt;
   r.updatedAt = nowStr;
@@ -854,7 +857,7 @@ app.post('/api/support/inbound-email', async (req, res) => {
     });
   }
   sharedState.reports = sharedState.reports || [];
-  const nowStr = new Date().toLocaleString('tr-TR');
+  const nowStr = trNowStr();
   sharedState.reports.unshift({
     id: 'mail_' + Date.now(),
     reporterId: 'misafir',
@@ -1006,7 +1009,13 @@ app.post('/api/performances/like', async (req, res) => {
   p.likes = Array.isArray(p.likes) ? p.likes : [];
   const liked = p.likes.includes(userId);
   if (liked) p.likes = p.likes.filter(id => id !== userId);
-  else p.likes.push(userId);
+  else {
+    p.likes.push(userId);
+    const owner = (sharedState.users || []).find(u => u.id === p.ownerId);
+    sharedState.activities = sharedState.activities || [];
+    sharedState.activities.unshift({ id: 'act_' + Date.now() + '_' + Math.random().toString(36).slice(2,5), actorId: userId, type: 'like', text: `${owner ? owner.displayName : 'Bir kullanıcı'} kullanıcısının kaydını beğendi`, perfId: p.id, songId: p.songId, createdAt: Date.now(), time: trNowStr() });
+    if (sharedState.activities.length > 250) sharedState.activities = sharedState.activities.slice(0, 250);
+  }
   persistSharedState(sharedState);
   broadcastState();
   res.json({ ok: true, likes: p.likes });
@@ -1014,14 +1023,18 @@ app.post('/api/performances/like', async (req, res) => {
 
 app.post('/api/performances/comment', async (req, res) => {
   await cloudLoadPromise;
-  const { perfId, userId, text } = req.body || {};
+  const { perfId, userId, text, replyToUser } = req.body || {};
   const clean = String(text || '').trim().slice(0, 500);
   if (!perfId || !userId || !clean || !sharedState) return res.status(400).json({ ok: false });
   const p = (sharedState.performances || []).find(x => x.id === perfId);
   if (!p) return res.status(404).json({ ok: false });
   p.comments = Array.isArray(p.comments) ? p.comments : [];
-  const comment = { id: 'cm_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), userId, text: clean, time: 'Şimdi', createdAt: Date.now() };
+  const comment = { id: 'cm_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), userId, text: clean, replyToUser: replyToUser || null, time: trNowStr(), createdAt: Date.now() };
   p.comments.push(comment);
+  const owner = (sharedState.users || []).find(u => u.id === p.ownerId);
+  sharedState.activities = sharedState.activities || [];
+  sharedState.activities.unshift({ id: 'act_' + Date.now() + '_' + Math.random().toString(36).slice(2,5), actorId: userId, type: 'comment', text: `${owner ? owner.displayName : 'Bir kullanıcı'} kullanıcısının kaydına yorum yaptı: "${clean.slice(0,40)}"`, perfId: p.id, songId: p.songId, createdAt: Date.now(), time: trNowStr() });
+  if (sharedState.activities.length > 250) sharedState.activities = sharedState.activities.slice(0, 250);
   persistSharedState(sharedState);
   broadcastState();
   res.json({ ok: true, comment, comments: p.comments });
@@ -1226,13 +1239,30 @@ app.post('/api/state', async (req, res) => {
     }
     if (Array.isArray(sharedState.liveRooms)) {
       const incLive = Array.isArray(incoming.liveRooms) ? incoming.liveRooms : [];
+      const prevLiveMap = new Map(sharedState.liveRooms.map(r => [r.id, r]));
       const incLiveIds = new Set(incLive.map(r => r && r.id).filter(Boolean));
+      incoming.liveRooms = incLive.map(r => {
+        const prev = prevLiveMap.get(r.id);
+        if (!prev) return r;
+        const usePrev = (prev.updatedAt || 0) > (r.updatedAt || 0);
+        const mergedParts = Array.from(new Set([...(prev.activeParticipants || []), ...(r.activeParticipants || [])]));
+        const seenM = new Set();
+        const mergedMsgs = [...(prev.messages || []), ...(r.messages || [])].filter(m => {
+          const k = m.id || `${m.userId}_${m.text}_${m.createdAt||''}`;
+          if (seenM.has(k)) return false;
+          seenM.add(k);
+          return true;
+        }).slice(-150);
+        if (usePrev) {
+          return { ...r, ...prev, activeParticipants: mergedParts, messages: mergedMsgs };
+        }
+        return { ...prev, ...r, activeParticipants: r._partsUpdated ? (r.activeParticipants || []) : mergedParts, messages: mergedMsgs };
+      });
       for (const prevR of sharedState.liveRooms) {
         if (prevR && prevR.id && !incLiveIds.has(prevR.id)) {
-          incLive.push(prevR);
+          incoming.liveRooms.push(prevR);
         }
       }
-      incoming.liveRooms = incLive;
     }
     if (Array.isArray(sharedState.voiceRooms)) {
       const incVoice = Array.isArray(incoming.voiceRooms) ? incoming.voiceRooms : [];

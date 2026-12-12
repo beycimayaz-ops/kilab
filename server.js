@@ -953,15 +953,34 @@ app.get('/api/ice-servers', (req, res) => {
   res.json({ ok: true, iceServers: servers });
 });
 
-app.post('/api/audio/upload', rateLimit(15, 60000), (req, res) => {
+app.post('/api/audio/upload', rateLimit(15, 60000), async (req, res) => {
   try {
     const { dataUrl, fileName } = req.body || {};
     const m = String(dataUrl || '').match(/^data:audio\/([a-zA-Z0-9.+-]+);base64,(.+)$/);
     if (!m) return res.status(400).json({ ok: false, error: 'Geçersiz ses dosyası.' });
-    const ext = (m[1] || 'mp3').replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) || 'mp3';
+    const mimeSub = m[1] || 'mpeg';
+    const ext = mimeSub.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) || 'mp3';
     const buf = Buffer.from(m[2], 'base64');
     if (buf.length > 15 * 1024 * 1024) return res.status(413).json({ ok: false, error: 'Ses dosyası en fazla 15MB olabilir.' });
     const id = 'aud_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7) + '.' + ext;
+    if (SUPABASE_URL && SUPABASE_KEY) {
+      try {
+        const upRes = await fetch(`${SUPABASE_URL}/storage/v1/object/kilab-audio/${id}`, {
+          method: 'POST',
+          headers: {
+            'apikey': SUPABASE_KEY,
+            'Authorization': 'Bearer ' + SUPABASE_KEY,
+            'Content-Type': 'audio/' + mimeSub,
+            'x-upsert': 'true'
+          },
+          body: buf
+        });
+        if (upRes.ok) {
+          const pubUrl = `${SUPABASE_URL}/storage/v1/object/public/kilab-audio/${id}`;
+          return res.json({ ok: true, id, url: pubUrl, name: String(fileName || id) });
+        }
+      } catch (se) { console.warn('Supabase ses yükleme uyarısı:', se.message); }
+    }
     fs.writeFileSync(path.join(AUDIO_DIR, id), buf);
     res.json({ ok: true, id, url: '/api/audio/' + id, name: String(fileName || id) });
   } catch (e) {
@@ -970,11 +989,78 @@ app.post('/api/audio/upload', rateLimit(15, 60000), (req, res) => {
 });
 
 app.get('/api/audio/:id', (req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
   const safeId = path.basename(String(req.params.id || ''));
   const filePath = path.join(AUDIO_DIR, safeId);
   if (!safeId || !fs.existsSync(filePath)) return res.status(404).send('Ses bulunamadı');
   res.setHeader('Cache-Control', 'public, max-age=86400');
   res.sendFile(filePath);
+});
+
+app.post('/api/performances/like', async (req, res) => {
+  await cloudLoadPromise;
+  const { perfId, userId } = req.body || {};
+  if (!perfId || !userId || !sharedState) return res.status(400).json({ ok: false });
+  const p = (sharedState.performances || []).find(x => x.id === perfId);
+  if (!p) return res.status(404).json({ ok: false });
+  p.likes = Array.isArray(p.likes) ? p.likes : [];
+  const liked = p.likes.includes(userId);
+  if (liked) p.likes = p.likes.filter(id => id !== userId);
+  else p.likes.push(userId);
+  persistSharedState(sharedState);
+  broadcastState();
+  res.json({ ok: true, likes: p.likes });
+});
+
+app.post('/api/performances/comment', async (req, res) => {
+  await cloudLoadPromise;
+  const { perfId, userId, text } = req.body || {};
+  const clean = String(text || '').trim().slice(0, 500);
+  if (!perfId || !userId || !clean || !sharedState) return res.status(400).json({ ok: false });
+  const p = (sharedState.performances || []).find(x => x.id === perfId);
+  if (!p) return res.status(404).json({ ok: false });
+  p.comments = Array.isArray(p.comments) ? p.comments : [];
+  const comment = { id: 'cm_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), userId, text: clean, time: 'Şimdi', createdAt: Date.now() };
+  p.comments.push(comment);
+  persistSharedState(sharedState);
+  broadcastState();
+  res.json({ ok: true, comment, comments: p.comments });
+});
+
+app.post('/api/voice/seat', async (req, res) => {
+  await cloudLoadPromise;
+  const { roomId, userId, action, seatIdx, targetUserId } = req.body || {};
+  if (!roomId || !sharedState) return res.status(400).json({ ok: false });
+  const v = (sharedState.voiceRooms || []).find(x => x.id === roomId);
+  if (!v) return res.status(404).json({ ok: false });
+  v.seats = Array.isArray(v.seats) ? v.seats : Array(8).fill(null);
+  v.lockedSeats = Array.isArray(v.lockedSeats) ? v.lockedSeats : [];
+  v.selfMutedUsers = Array.isArray(v.selfMutedUsers) ? v.selfMutedUsers : [];
+  v.mutedUsers = Array.isArray(v.mutedUsers) ? v.mutedUsers : [];
+  v.activeParticipants = Array.isArray(v.activeParticipants) ? v.activeParticipants : [];
+  if (userId && !v.activeParticipants.includes(userId)) v.activeParticipants.push(userId);
+
+  if (action === 'take' && typeof seatIdx === 'number' && seatIdx >= 0 && seatIdx < v.seats.length) {
+    if (!v.lockedSeats.includes(seatIdx) && !v.seats[seatIdx]) {
+      v.seats = v.seats.map(s => (s === userId ? null : s));
+      v.seats[seatIdx] = userId;
+    }
+  } else if (action === 'leave' && typeof seatIdx === 'number' && seatIdx >= 0 && seatIdx < v.seats.length) {
+    v.seats[seatIdx] = null;
+  } else if (action === 'lock' && typeof seatIdx === 'number') {
+    if (v.lockedSeats.includes(seatIdx)) v.lockedSeats = v.lockedSeats.filter(i => i !== seatIdx);
+    else v.lockedSeats.push(seatIdx);
+  } else if (action === 'selfMute' && userId) {
+    if (v.selfMutedUsers.includes(userId)) v.selfMutedUsers = v.selfMutedUsers.filter(id => id !== userId);
+    else v.selfMutedUsers.push(userId);
+  } else if (action === 'hostMute' && targetUserId) {
+    if (v.mutedUsers.includes(targetUserId)) v.mutedUsers = v.mutedUsers.filter(id => id !== targetUserId);
+    else v.mutedUsers.push(targetUserId);
+  }
+  v.updatedAt = Date.now();
+  persistSharedState(sharedState);
+  broadcastState();
+  res.json({ ok: true, voiceRoom: v });
 });
 
 app.get('/api/public-state', async (req, res) => {
@@ -1094,6 +1180,79 @@ app.post('/api/state', async (req, res) => {
     const brandNewReps = incReps.filter(r => r && r.id && !existingIds.has(r.id));
     // Mevcut şikayetlerin durumunu (Çözüldü/Kapatıldı) ve admin yanıtlarını normal istemci asla geri alamaz!
     incoming.reports = [...brandNewReps, ...sharedState.reports];
+  }
+
+  // Şarkıları, performansları (beğeni/yorum/vokal dahil), canlı yayınları ve sesli odaları koruyarak birleştir
+  if (sharedState && !fromAdmin) {
+    if (Array.isArray(sharedState.songs)) {
+      const incSongs = Array.isArray(incoming.songs) ? incoming.songs : [];
+      const incSongIds = new Set(incSongs.map(s => s && s.id).filter(Boolean));
+      const preservedSongs = sharedState.songs.filter(s => s && s.id && !incSongIds.has(s.id));
+      incoming.songs = [...incSongs, ...preservedSongs];
+    }
+    if (Array.isArray(sharedState.performances)) {
+      const incPerfs = Array.isArray(incoming.performances) ? incoming.performances : [];
+      const prevPerfMap = new Map(sharedState.performances.map(p => [p.id, p]));
+      const incPerfIds = new Set(incPerfs.map(p => p && p.id).filter(Boolean));
+      incoming.performances = incPerfs.map(p => {
+        const prev = prevPerfMap.get(p.id);
+        if (!prev) return p;
+        const mergedLikes = Array.from(new Set([...(prev.likes || []), ...(p.likes || [])]));
+        const prevComments = Array.isArray(prev.comments) ? prev.comments : [];
+        const incComments = Array.isArray(p.comments) ? p.comments : [];
+        const seenCm = new Set();
+        const mergedComments = [...prevComments, ...incComments].filter(c => {
+          const k = c.id || `${c.userId}_${c.text}`;
+          if (seenCm.has(k)) return false;
+          seenCm.add(k);
+          return true;
+        });
+        return {
+          ...prev,
+          ...p,
+          likes: p._likesTouched ? (p.likes || []) : mergedLikes,
+          comments: mergedComments,
+          partners: Array.from(new Set([...(prev.partners || []), ...(p.partners || [])])),
+          vocalUrl: p.vocalUrl || prev.vocalUrl,
+          duration: p.duration || prev.duration
+        };
+      });
+      for (const prevP of sharedState.performances) {
+        if (prevP && prevP.id && !incPerfIds.has(prevP.id) && !(incoming._deletedPerfIds || []).includes(prevP.id)) {
+          incoming.performances.push(prevP);
+        }
+      }
+      delete incoming._deletedPerfIds;
+    }
+    if (Array.isArray(sharedState.liveRooms)) {
+      const incLive = Array.isArray(incoming.liveRooms) ? incoming.liveRooms : [];
+      const incLiveIds = new Set(incLive.map(r => r && r.id).filter(Boolean));
+      for (const prevR of sharedState.liveRooms) {
+        if (prevR && prevR.id && !incLiveIds.has(prevR.id)) {
+          incLive.push(prevR);
+        }
+      }
+      incoming.liveRooms = incLive;
+    }
+    if (Array.isArray(sharedState.voiceRooms)) {
+      const incVoice = Array.isArray(incoming.voiceRooms) ? incoming.voiceRooms : [];
+      const prevVoiceMap = new Map(sharedState.voiceRooms.map(v => [v.id, v]));
+      const incVoiceIds = new Set(incVoice.map(v => v && v.id).filter(Boolean));
+      incoming.voiceRooms = incVoice.map(v => {
+        const prev = prevVoiceMap.get(v.id);
+        if (!prev) return v;
+        if ((prev.updatedAt || 0) > (v.updatedAt || 0)) {
+          return { ...v, seats: prev.seats, lockedSeats: prev.lockedSeats, selfMutedUsers: prev.selfMutedUsers, mutedUsers: prev.mutedUsers, updatedAt: prev.updatedAt };
+        }
+        return v;
+      });
+      for (const prevV of sharedState.voiceRooms) {
+        if (prevV && prevV.id && !incVoiceIds.has(prevV.id) && !(incoming._deletedVoiceIds || []).includes(prevV.id)) {
+          incoming.voiceRooms.push(prevV);
+        }
+      }
+      delete incoming._deletedVoiceIds;
+    }
   }
 
   persistSharedState(incoming);

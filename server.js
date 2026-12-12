@@ -18,6 +18,31 @@ function hashPassword(pw) {
   return crypto.createHash('sha256').update(String(pw || '')).digest('hex');
 }
 
+function getClientIp(req) {
+  const fwd = req.headers['x-forwarded-for'];
+  let ip = Array.isArray(fwd) ? fwd[0] : (fwd ? String(fwd).split(',')[0] : (req.socket && req.socket.remoteAddress) || '');
+  ip = String(ip || '').trim();
+  if (ip.startsWith('::ffff:')) ip = ip.slice(7);
+  if (ip === '::1') ip = '127.0.0.1';
+  return ip;
+}
+
+function recordUserNetwork(u, ip, deviceId) {
+  if (!u) return;
+  if (ip) {
+    u.lastIp = ip;
+    u.ipHistory = Array.isArray(u.ipHistory) ? u.ipHistory : [];
+    if (!u.ipHistory.includes(ip)) u.ipHistory.push(ip);
+    if (u.ipHistory.length > 20) u.ipHistory = u.ipHistory.slice(-20);
+  }
+  if (deviceId) {
+    u.deviceId = deviceId;
+    u.deviceHistory = Array.isArray(u.deviceHistory) ? u.deviceHistory : [];
+    if (!u.deviceHistory.includes(deviceId)) u.deviceHistory.push(deviceId);
+    if (u.deviceHistory.length > 20) u.deviceHistory = u.deviceHistory.slice(-20);
+  }
+}
+
 function validateUsername(raw, allowKilab = false) {
   const un = String(raw || '').trim().toLowerCase();
   if (!un || un.length < 3) return { ok: false, error: 'Kullanıcı adı en az 3 karakter olmalıdır.' };
@@ -71,6 +96,9 @@ function ensureOfficialKilabAccount(st) {
       favPerformances: [],
       pinnedPerfId: null,
       deviceId: 'OFFICIAL-KILAB',
+      deviceHistory: ['OFFICIAL-KILAB'],
+      lastIp: '',
+      ipHistory: [],
       privacy: { showProfileViews: true, showOnlineStatus: true, readReceipts: true },
       frozenAt: null,
       freezeExpiresAt: null,
@@ -110,6 +138,12 @@ function migrateUsers(st) {
       }
       seenUids.add(String(copy.uid));
     }
+    if (copy.deviceId && !Array.isArray(copy.deviceHistory)) {
+      copy.deviceHistory = [copy.deviceId];
+    }
+    if (copy.lastIp && !Array.isArray(copy.ipHistory)) {
+      copy.ipHistory = [copy.lastIp];
+    }
     return copy;
   });
   return st;
@@ -140,15 +174,17 @@ async function loadFromCloudIfConfigured() {
     const json = await res.json();
     const record = json.record || json.result || json;
     if (record && Array.isArray(record.users)) {
-      sharedState = migrateUsers(record);
-      try { fs.writeFileSync(DB_FILE, JSON.stringify(sharedState), 'utf8'); } catch (e) {}
-      console.log('Bulut veritabanından veriler yüklendi:', sharedState.users.length, 'kullanıcı');
+      if (!sharedState || (record.users.length >= (sharedState.users || []).length)) {
+        sharedState = migrateUsers(record);
+        try { fs.writeFileSync(DB_FILE, JSON.stringify(sharedState), 'utf8'); } catch (e) {}
+        console.log('Bulut veritabanından veriler yüklendi:', sharedState.users.length, 'kullanıcı');
+      }
     }
   } catch (e) {
     console.warn('Bulut veritabanı yükleme hatası:', e.message);
   }
 }
-loadFromCloudIfConfigured();
+const cloudLoadPromise = loadFromCloudIfConfigured();
 
 let cloudSaveTimer = null;
 function syncToCloudDebounced() {
@@ -167,7 +203,7 @@ function syncToCloudDebounced() {
         body: JSON.stringify(sharedState)
       });
     } catch (e) {}
-  }, 800);
+  }, 500);
 }
 
 function persistSharedState(nextState) {
@@ -187,6 +223,9 @@ function sanitizeUserForPublic(u, viewerId) {
     delete copy.email;
     delete copy.uid;
     delete copy.deviceId;
+    delete copy.deviceHistory;
+    delete copy.lastIp;
+    delete copy.ipHistory;
     delete copy.frozenAt;
     delete copy.freezeExpiresAt;
   }
@@ -206,6 +245,9 @@ function sanitizeStateForClient(st, viewerId) {
       : [],
     profileViews: viewerId
       ? (st.profileViews || []).filter(v => v.targetId === viewerId || v.viewerId === viewerId)
+      : [],
+    reports: viewerId
+      ? (st.reports || []).filter(r => r.reporterId === viewerId)
       : []
   };
 }
@@ -220,7 +262,6 @@ function sanitizeStateForAdmin(st) {
       delete copy.passwordHash;
       return copy;
     }),
-    // KVKK: Admin paneline özel DM mesaj içerikleri gönderilmez
     messages: []
   };
 }
@@ -236,7 +277,6 @@ app.use((req, res, next) => {
   next();
 });
 
-// Ana siteden admin dosyasına erişimi tamamen engelle
 app.use((req, res, next) => {
   if (req.path.toLowerCase().includes('admin') && !req.path.startsWith('/api/admin/')) {
     return res.status(404).send('Sayfa bulunamadı');
@@ -258,7 +298,12 @@ app.get('/', (req, res) => {
   res.sendFile(path.join(__dirname, 'index.html'));
 });
 
-app.post('/api/auth/register', (req, res) => {
+app.post('/api/auth/register', async (req, res) => {
+  await cloudLoadPromise;
+  const ip = getClientIp(req);
+  if (sharedState && Array.isArray(sharedState.bannedIPs) && ip && sharedState.bannedIPs.includes(ip)) {
+    return res.status(403).json({ ok: false, error: 'Bu IP adresi platformdan engellenmiştir.' });
+  }
   const { email, password, displayName, username, deviceId } = req.body || {};
   const cleanEmail = String(email || '').trim().toLowerCase();
   const cleanPass = String(password || '');
@@ -269,6 +314,7 @@ app.post('/api/auth/register', (req, res) => {
     sharedState = ensureOfficialKilabAccount({
       users: [], songs: [], performances: [], liveRooms: [], voiceRooms: [],
       messages: [], notifications: [], reports: [], profileViews: [], activities: [],
+      bannedIPs: [], bannedDevices: [],
       autoWelcomeText: DEFAULT_WELCOME_TEXT
     });
   } else {
@@ -292,6 +338,7 @@ app.post('/api/auth/register', (req, res) => {
   const maxUid = users.reduce((mx, u) => Math.max(mx, Number(u.uid || 1000000000)), 1000000000);
   const official = users.find(u => (u.username || '').toLowerCase() === 'kilab');
   const newUserId = 'u' + Date.now();
+  const dev = deviceId || ('DEV-' + Math.random().toString(36).slice(2, 8).toUpperCase());
   const newUser = {
     id: newUserId,
     uid: String(maxUid + 1),
@@ -325,7 +372,10 @@ app.post('/api/auth/register', (req, res) => {
     blockedUsers: [],
     favPerformances: [],
     pinnedPerfId: null,
-    deviceId: deviceId || ('DEV-' + Math.random().toString(36).slice(2, 8).toUpperCase()),
+    deviceId: dev,
+    deviceHistory: [dev],
+    lastIp: ip,
+    ipHistory: ip ? [ip] : [],
     privacy: { showProfileViews: true, showOnlineStatus: true, readReceipts: true },
     frozenAt: null,
     freezeExpiresAt: null,
@@ -355,8 +405,13 @@ app.post('/api/auth/register', (req, res) => {
   res.json({ ok: true, user: sanitizeUserForPublic(newUser, newUser.id) });
 });
 
-app.post('/api/auth/login', (req, res) => {
-  const { email, password } = req.body || {};
+app.post('/api/auth/login', async (req, res) => {
+  await cloudLoadPromise;
+  const ip = getClientIp(req);
+  if (sharedState && Array.isArray(sharedState.bannedIPs) && ip && sharedState.bannedIPs.includes(ip)) {
+    return res.status(403).json({ ok: false, error: 'Bu IP adresi platformdan engellenmiştir.' });
+  }
+  const { email, password, deviceId } = req.body || {};
   const cleanEmail = String(email || '').trim().toLowerCase();
   const cleanPass = String(password || '');
   if (!sharedState || !Array.isArray(sharedState.users)) {
@@ -370,7 +425,7 @@ app.post('/api/auth/login', (req, res) => {
   if (!user) {
     return res.status(401).json({ ok: false, error: 'E-posta veya şifre hatalı!' });
   }
-  if (user.bannedUntil && user.bannedUntil > Date.now()) {
+  if ((user.banned && (!user.banExpiresAt || user.banExpiresAt > Date.now())) || (user.bannedUntil && user.bannedUntil > Date.now())) {
     return res.status(403).json({ ok: false, error: 'Hesabınız yönetici tarafından engellenmiş.' });
   }
   if (user.frozenAt) {
@@ -379,13 +434,15 @@ app.post('/api/auth/login', (req, res) => {
   }
   user.isOnline = true;
   user.lastActiveAt = Date.now();
+  recordUserNetwork(user, ip, deviceId);
   persistSharedState(sharedState);
   broadcastState();
   res.json({ ok: true, user: sanitizeUserForPublic(user, user.id) });
 });
 
-app.post('/api/auth/update-profile', (req, res) => {
-  const { userId, displayName, username, bio, activeFrame, avatarDataUrl, coverDataUrl, currentPassword, newPassword } = req.body || {};
+app.post('/api/auth/update-profile', async (req, res) => {
+  await cloudLoadPromise;
+  const { userId, displayName, username, email, bio, activeFrame, avatarDataUrl, coverDataUrl, currentPassword, newPassword } = req.body || {};
   if (!sharedState || !Array.isArray(sharedState.users)) {
     return res.status(404).json({ ok: false, error: 'Kullanıcı bulunamadı.' });
   }
@@ -399,6 +456,16 @@ app.post('/api/auth/update-profile', (req, res) => {
       return res.status(409).json({ ok: false, error: 'Bu kullanıcı adı (@nick) zaten alınmış!' });
     }
     u.username = vUn.username;
+  }
+  if (email !== undefined) {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      return res.status(400).json({ ok: false, error: 'Geçerli bir e-posta adresi girin.' });
+    }
+    if (sharedState.users.some(x => x.id !== u.id && (x.email || '').toLowerCase() === cleanEmail)) {
+      return res.status(409).json({ ok: false, error: 'Bu e-posta adresi başka bir hesapta kullanılıyor!' });
+    }
+    u.email = cleanEmail;
   }
   if (displayName && String(displayName).trim()) u.displayName = String(displayName).trim();
   if (typeof bio === 'string') u.bio = bio.trim();
@@ -418,7 +485,8 @@ app.post('/api/auth/update-profile', (req, res) => {
 });
 
 // Admin Panel: kullanıcıya şifre & e-posta atama + resmi @kilab mesajı gönderme
-app.post('/api/admin/set-user-auth', (req, res) => {
+app.post('/api/admin/set-user-auth', async (req, res) => {
+  await cloudLoadPromise;
   const { userId, email, newPassword } = req.body || {};
   if (!sharedState || !Array.isArray(sharedState.users)) {
     return res.status(404).json({ ok: false, error: 'Veri bulunamadı.' });
@@ -434,7 +502,8 @@ app.post('/api/admin/set-user-auth', (req, res) => {
   res.json({ ok: true });
 });
 
-app.post('/api/admin/send-official-message', (req, res) => {
+app.post('/api/admin/send-official-message', async (req, res) => {
+  await cloudLoadPromise;
   const { toUserId, text } = req.body || {};
   if (!sharedState || !text || !toUserId) {
     return res.status(400).json({ ok: false, error: 'Hedef kullanıcı ve mesaj metni gerekli.' });
@@ -443,7 +512,7 @@ app.post('/api/admin/send-official-message', (req, res) => {
   const official = sharedState.users.find(u => (u.username || '').toLowerCase() === 'kilab');
   if (!official) return res.status(404).json({ ok: false, error: 'Resmi @kilab hesabı bulunamadı.' });
   sharedState.messages = sharedState.messages || [];
-  sharedState.messages.push({
+  const msgObj = {
     id: 'm_adm_' + Date.now(),
     from: official.id,
     to: toUserId,
@@ -455,70 +524,198 @@ app.post('/api/admin/send-official-message', (req, res) => {
     requestStatus: 'accepted',
     isAutoWelcome: false,
     invitePerfId: null
-  });
+  };
+  sharedState.messages.push(msgObj);
   persistSharedState(sharedState);
+  broadcastEvent({ type: 'dm_received', message: msgObj });
+  res.json({ ok: true });
+});
+
+// Anlık Mesaj & Sohbet (kayıp/gecikme olmadan atomik + WebSocket yayını)
+app.post('/api/chat/live', async (req, res) => {
+  await cloudLoadPromise;
+  const { roomId, userId, text } = req.body || {};
+  if (!sharedState || !roomId || !userId || !text) return res.status(400).json({ ok: false });
+  const r = (sharedState.liveRooms || []).find(x => x.id === roomId);
+  if (!r) return res.status(404).json({ ok: false, error: 'Yayın sona erdi.' });
+  if ((r.mutedUsers || []).includes(userId)) return res.status(403).json({ ok: false, error: 'Susturuldun!' });
+  r.messages = r.messages || [];
+  const msgObj = { id: 'lc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), userId, text: String(text), time: 'Şimdi', createdAt: Date.now() };
+  r.messages.push(msgObj);
+  if (r.messages.length > 150) r.messages = r.messages.slice(-150);
+  persistSharedState(sharedState);
+  broadcastEvent({ type: 'live_chat', roomId, message: msgObj });
+  res.json({ ok: true, message: msgObj });
+});
+
+app.post('/api/chat/voice', async (req, res) => {
+  await cloudLoadPromise;
+  const { roomId, userId, text } = req.body || {};
+  if (!sharedState || !roomId || !userId || !text) return res.status(400).json({ ok: false });
+  const v = (sharedState.voiceRooms || []).find(x => x.id === roomId);
+  if (!v) return res.status(404).json({ ok: false, error: 'Oda bulunamadı.' });
+  if ((v.mutedUsers || []).includes(userId)) return res.status(403).json({ ok: false, error: 'Susturuldun!' });
+  v.messages = v.messages || [];
+  const msgObj = { id: 'vc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), userId, text: String(text), time: 'Şimdi', createdAt: Date.now() };
+  v.messages.push(msgObj);
+  if (v.messages.length > 150) v.messages = v.messages.slice(-150);
+  persistSharedState(sharedState);
+  broadcastEvent({ type: 'voice_chat', roomId, message: msgObj });
+  res.json({ ok: true, message: msgObj });
+});
+
+app.post('/api/chat/dm', async (req, res) => {
+  await cloudLoadPromise;
+  const { message } = req.body || {};
+  if (!sharedState || !message || !message.from || !message.to) return res.status(400).json({ ok: false });
+  sharedState.messages = sharedState.messages || [];
+  if (!sharedState.messages.some(m => m.id === message.id)) {
+    sharedState.messages.push(message);
+  }
+  persistSharedState(sharedState);
+  broadcastEvent({ type: 'dm_received', message });
+  res.json({ ok: true, message });
+});
+
+app.post('/api/live/end', async (req, res) => {
+  await cloudLoadPromise;
+  const { roomId, userId } = req.body || {};
+  if (!sharedState || !roomId) return res.status(400).json({ ok: false });
+  const r = (sharedState.liveRooms || []).find(x => x.id === roomId);
+  if (r && userId && r.hostId !== userId) {
+    return res.status(403).json({ ok: false, error: 'Yalnızca yayın sahibi yayını kapatabilir.' });
+  }
+  sharedState.liveRooms = (sharedState.liveRooms || []).filter(x => x.id !== roomId);
+  persistSharedState(sharedState);
+  broadcastEvent({ type: 'live_ended', roomId });
   broadcastState();
   res.json({ ok: true });
 });
 
-app.get('/api/public-state', (req, res) => {
+app.post('/api/profile/view', async (req, res) => {
+  await cloudLoadPromise;
+  const { targetId, viewerId } = req.body || {};
+  if (!sharedState || !targetId || !viewerId || targetId === viewerId) return res.json({ ok: true });
+  sharedState.profileViews = sharedState.profileViews || [];
+  const nowMs = Date.now();
+  const viewObj = {
+    id: 'pv_' + nowMs + '_' + Math.random().toString(36).slice(2, 6),
+    targetId,
+    viewerId,
+    viewedAt: nowMs,
+    dateTimeStr: new Date(nowMs).toLocaleString('tr-TR')
+  };
+  sharedState.profileViews.unshift(viewObj);
+  if (sharedState.profileViews.length > 5000) sharedState.profileViews = sharedState.profileViews.slice(0, 5000);
+  persistSharedState(sharedState);
+  res.json({ ok: true, view: viewObj });
+});
+
+app.get('/api/public-state', async (req, res) => {
+  await cloudLoadPromise;
   res.setHeader('Cache-Control', 'no-store');
   const viewerId = req.query.viewerId ? String(req.query.viewerId) : null;
+  const deviceId = req.query.deviceId ? String(req.query.deviceId) : null;
+  const ip = getClientIp(req);
+  if (viewerId && sharedState && Array.isArray(sharedState.users)) {
+    const vu = sharedState.users.find(u => u.id === viewerId);
+    if (vu && (ip || deviceId)) {
+      const changed = (ip && vu.lastIp !== ip) || (deviceId && vu.deviceId !== deviceId);
+      recordUserNetwork(vu, ip, deviceId);
+      if (changed) persistSharedState(sharedState);
+    }
+  }
   res.json({ ok: true, state: sanitizeStateForClient(sharedState, viewerId) });
 });
 
-app.get('/api/state', (req, res) => {
+app.get('/api/state', async (req, res) => {
+  await cloudLoadPromise;
   res.setHeader('Cache-Control', 'no-store');
   res.json({ ok: true, state: sanitizeStateForAdmin(sharedState) });
 });
 
-app.post('/api/state', (req, res) => {
+app.post('/api/state', async (req, res) => {
+  await cloudLoadPromise;
   if (!req.body || !req.body.state) {
     return res.status(400).json({ ok: false, error: 'Geçersiz veri' });
   }
   const incoming = req.body.state;
+  const ip = getClientIp(req);
+  const viewerId = req.body.viewerId || null;
+
   if (sharedState && Array.isArray(sharedState.users) && Array.isArray(incoming.users)) {
     const prevUsersMap = new Map(sharedState.users.map(u => [u.id, u]));
     incoming.users = incoming.users.map(u => {
       const prev = prevUsersMap.get(u.id);
       if (!prev) {
-        if (u.password && !u.passwordHash) {
-          u.passwordHash = hashPassword(u.password);
-        }
+        if (u.password && !u.passwordHash) u.passwordHash = hashPassword(u.password);
         return u;
       }
-      return {
+      const merged = {
         ...prev,
         ...u,
         email: u.email || prev.email,
-        uid: u.uid || prev.uid,
+        uid: prev.uid || u.uid,
         deviceId: u.deviceId || prev.deviceId,
+        deviceHistory: Array.from(new Set([...(prev.deviceHistory || []), ...(u.deviceHistory || []), ...(u.deviceId ? [u.deviceId] : [])])),
+        lastIp: prev.lastIp || u.lastIp || '',
+        ipHistory: Array.from(new Set([...(prev.ipHistory || []), ...(u.ipHistory || [])])),
         passwordHash: prev.passwordHash || (u.password ? hashPassword(u.password) : undefined)
       };
+      if (viewerId && merged.id === viewerId && ip) {
+        recordUserNetwork(merged, ip, u.deviceId);
+      }
+      return merged;
     });
   }
+
+  // Mesajları, bildirimleri, profil ziyaretlerini ve şikayetleri asla diğer kullanıcıların verisini ezmeden birleştir
   if (sharedState && Array.isArray(sharedState.messages) && Array.isArray(incoming.messages)) {
     const incomingIds = new Set(incoming.messages.map(m => m.id));
     const preserved = sharedState.messages.filter(m => !incomingIds.has(m.id));
-    if (preserved.length && (req.body.viewerId || incoming.messages.length === 0)) {
+    if (preserved.length && (viewerId || incoming.messages.length === 0)) {
       incoming.messages = [...preserved, ...incoming.messages];
     }
   }
-  if (sharedState && Array.isArray(sharedState.notifications) && Array.isArray(incoming.notifications) && req.body.viewerId) {
+  if (sharedState && Array.isArray(sharedState.notifications) && Array.isArray(incoming.notifications) && viewerId) {
     const incomingNotifIds = new Set(incoming.notifications.map(n => n.id));
-    const preservedNotifs = sharedState.notifications.filter(n => !incomingNotifIds.has(n.id) && n.toUserId !== req.body.viewerId);
+    const preservedNotifs = sharedState.notifications.filter(n => !incomingNotifIds.has(n.id) && n.toUserId !== viewerId);
     incoming.notifications = [...preservedNotifs, ...incoming.notifications];
   }
+  if (sharedState && Array.isArray(sharedState.profileViews)) {
+    const incViews = Array.isArray(incoming.profileViews) ? incoming.profileViews : [];
+    const incIds = new Set(incViews.map(v => v.id).filter(Boolean));
+    const preservedViews = sharedState.profileViews.filter(v => !v.id || !incIds.has(v.id));
+    const mergedViews = [...incViews, ...preservedViews];
+    const seenKeys = new Set();
+    incoming.profileViews = mergedViews.filter(v => {
+      const k = v.id || `${v.targetId}_${v.viewerId}_${v.viewedAt}`;
+      if (seenKeys.has(k)) return false;
+      seenKeys.add(k);
+      return true;
+    }).slice(0, 5000);
+  }
+  if (sharedState && Array.isArray(sharedState.reports) && viewerId) {
+    const incReps = Array.isArray(incoming.reports) ? incoming.reports : [];
+    const incRepIds = new Set(incReps.map(r => r.id));
+    const preservedReps = sharedState.reports.filter(r => !incRepIds.has(r.id) && r.reporterId !== viewerId);
+    incoming.reports = [...incReps, ...preservedReps];
+  }
+
   persistSharedState(incoming);
   broadcastState();
   res.json({ ok: true });
 });
 
-function broadcastState() {
-  const payload = JSON.stringify({ type: 'state_updated', ts: Date.now() });
+function broadcastEvent(obj) {
+  const payload = JSON.stringify(obj);
   wss.clients.forEach((client) => {
     if (client.readyState === 1) client.send(payload);
   });
+}
+
+function broadcastState() {
+  broadcastEvent({ type: 'state_updated', ts: Date.now() });
 }
 
 const rooms = new Map();

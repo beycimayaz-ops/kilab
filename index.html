@@ -1495,8 +1495,8 @@
             <div class="bg-kilab-surface p-3.5 rounded-2xl border border-slate-400/25 space-y-2">
               <div class="text-[11px] font-bold text-slate-300">2. MİKROFON (DAVETLİ)</div>
               ${r.mic2UserId ? `
-                <div class="flex items-center gap-2">${avatarHtml(getUser(r.mic2UserId), 'w-9 h-9 text-xs')}<div class="text-xs font-bold truncate">${escapeHtml(getUser(r.mic2UserId).displayName)}</div></div>
-                ${onMic1 || onMic2 ? `<button onclick="removeMic2('${r.id}')" class="w-full py-1.5 rounded-lg bg-rose-500/20 text-rose-300 text-[11px] font-bold">2. Mikrofondan İndir</button>` : ''}
+                <button onclick="openMiniProfileModal('${r.mic2UserId}')" class="flex items-center gap-2 text-left hover:opacity-90">${avatarHtml(getUser(r.mic2UserId), 'w-9 h-9 text-xs')}<div class="text-xs font-bold truncate">${displayNameHtml(getUser(r.mic2UserId))}</div></button>
+                ${(onMic2 || isMod || onMic1) ? `<button onclick="removeMic2('${r.id}')" class="w-full py-1.5 rounded-lg bg-rose-500/20 text-rose-300 text-[11px] font-bold">2. Mikrofondan İndir</button>` : ''}
               ` : `<div class="text-xs text-slate-400 mb-2">1. Mik onayı / daveti bekliyor</div>
                 ${me && !onMic1 ? `<button onclick="requestMic2('${r.id}')" class="w-full py-1.5 rounded-lg orange-btn text-[11px] font-bold text-white">2. Mikrofon İsteği Gönder</button>` : ''}
               `}
@@ -1553,9 +1553,6 @@
           </div>
 
           <!-- Host / Mod Controls -->
-          ${r.ghostAdminSpeaking && r.ghostAdminSpeaking.active ? `<div class="bg-emerald-500/15 border border-emerald-500/40 rounded-xl p-3 text-xs font-bold text-emerald-300 flex items-center gap-2 animate-pulse">🎙️ KILAB Yetkili Ses Kanalı Aktif — Yetkili şu an odayla konuşuyor</div>` : ''}
-          ${me && (r.mutedUsers || []).includes(me.id) ? `<div class="bg-rose-500/15 border border-rose-500/40 rounded-xl p-2.5 text-xs font-bold text-rose-300">🔇 Yönetici tarafından bu yayında susturuldun.</div>` : ''}
-          ${v.officialAdminNotice ? `<div class="bg-black border border-slate-300/60 rounded-xl p-2.5 text-xs font-bold text-slate-100 flex items-center gap-2"><span class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-black border border-slate-200 text-white text-[10px]">✓</span> ${escapeHtml(v.officialAdminNotice)}</div>` : ''}
           ${isMod ? `
             <div class="bg-kilab-surface p-3 rounded-xl border border-slate-400/20 flex flex-wrap gap-2 items-center text-xs">
               <span class="font-bold text-slate-300">Yayın Yönetimi:</span>
@@ -2086,6 +2083,7 @@
                   <div>
                     <div class="flex items-center gap-2 flex-wrap"><h1 class="text-xl font-black">${displayNameHtml(user)}</h1>${renderBadges(user)}</div>
                     <p class="text-xs text-slate-400">@${escapeHtml(user.username)}</p>
+                    ${user.activeTitle ? `<div class="mt-1 mr-1 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full ${user.activeTitle === 'Admin' ? 'bg-black border border-slate-300 text-white' : 'bg-orange-500/20 border border-orange-400/40 text-orange-200'} text-[11px] font-black">${user.activeTitle === 'Admin' ? '🛡️ ' : '🏷️ '}${escapeHtml(user.activeTitle)}</div>` : ''}
                     ${user.weeklyTitle && user.weeklyFrameExpiresAt && Date.now() < user.weeklyFrameExpiresAt ? `<div class="mt-1 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-[11px] font-black text-amber-300">🌟 ${escapeHtml(user.weeklyTitle)} • ${Math.max(1, Math.ceil((user.weeklyFrameExpiresAt - Date.now()) / 86400000))} gün</div>` : ''}
                     ${activeFrameObj && activeFrameObj.emblem && !(user.weeklyTitle && user.weeklyFrameExpiresAt && Date.now() < user.weeklyFrameExpiresAt) ? `<span class="inline-block mt-1 px-2.5 py-0.5 rounded-full bg-orange-500/15 border border-orange-400/30 text-[11px] font-bold text-orange-300">${escapeHtml(activeFrameObj.emblem)}</span>` : ''}
                   </div>
@@ -2291,7 +2289,14 @@
                 </div></div>`;
               }).join('') : '<p class="text-xs text-slate-400 text-center py-8">Henüz mesaj yok.</p>'}
             </div>
-            <div class="p-3 border-t border-kilab-border flex gap-2"><input id="dmIn" placeholder="Mesaj yaz..." class="flex-1 bg-kilab-surface border border-kilab-border rounded-xl px-3 py-2 text-xs"/><button id="dmSend" class="px-4 py-2 rounded-xl orange-btn text-xs font-bold text-white">Gönder</button></div>
+            ${(() => {
+              const isKilabChat = otherUser && (otherUser.username || '').toLowerCase() === 'kilab' && !me.isOfficialAdminAccount;
+              const hasManualFromKilab = !isKilabChat || thread.some(m => m.from === otherUser.id && !m.isAutoWelcome);
+              if (!hasManualFromKilab) {
+                return `<div class="p-3 border-t border-kilab-border bg-kilab-surface/60 text-center text-[11px] text-amber-300 font-bold">🔒 Bu otomatik hoş geldin mesajıdır. Resmi hesap size özel mesaj göndermedikçe yanıt veremezsiniz.</div>`;
+              }
+              return `<div class="p-3 border-t border-kilab-border flex gap-2"><input id="dmIn" placeholder="Mesaj yaz..." class="flex-1 bg-kilab-surface border border-kilab-border rounded-xl px-3 py-2 text-xs"/><button id="dmSend" class="px-4 py-2 rounded-xl orange-btn text-xs font-bold text-white">Gönder</button></div>`;
+            })()}
           </div>
         </div>
       `;
@@ -2299,6 +2304,9 @@
         const inp = document.getElementById('dmIn');
         const t = inp ? inp.value.trim() : ''; if (!t || !activeId) return;
         const tu = getUser(activeId);
+        const isKilabChat = tu && (tu.username || '').toLowerCase() === 'kilab' && !me.isOfficialAdminAccount;
+        const hasManualFromKilab = !isKilabChat || thread.some(m => m.from === tu.id && !m.isAutoWelcome);
+        if (!hasManualFromKilab) { showToast('Otomatik hoş geldin mesajına yanıt verilemez.', 'error'); return; }
         const mutualOrAccepted = isMutualFollow(me, tu) || state.messages.some(m => ((m.from===me.id&&m.to===activeId)||(m.from===activeId&&m.to===me.id)) && m.requestStatus === 'accepted');
         state.messages.push({ id: 'm'+Date.now()+Math.random().toString(36).slice(2,5), from: me.id, to: activeId, text: t, time: 'Şimdi', createdAt: Date.now(), read: false, status: tu && tu.isOnline ? 'delivered' : 'sent', requestStatus: mutualOrAccepted ? 'accepted' : 'pending', invitePerfId: null });
         if (!mutualOrAccepted) showToast('Karşılıklı takip olmadığı için mesaj isteği olarak gönderildi.', 'info');
@@ -2306,8 +2314,8 @@
         saveState(); renderApp();
         setTimeout(() => { const ni = document.getElementById('dmIn'); if (ni) ni.focus(); }, 20);
       };
-      document.getElementById('dmSend').onclick = sendDmMsg;
-      document.getElementById('dmIn').onkeydown = (e) => { if (e.key === 'Enter') sendDmMsg(); };
+      if (document.getElementById('dmSend')) document.getElementById('dmSend').onclick = sendDmMsg;
+      if (document.getElementById('dmIn')) document.getElementById('dmIn').onkeydown = (e) => { if (e.key === 'Enter') sendDmMsg(); };
     }
 
     function openInviteToPerfModal(perfId) {
@@ -2679,8 +2687,28 @@
             vipTrialEndsAt: Date.now() + SEVEN_DAYS_MS, vipExpiresAt: null, vipPlan: 'trial',
             bio: 'KILAB’da yeni ses!', avatarBg: 'from-[#ea580c] to-[#334155]', initials: dn.slice(0,2).toUpperCase(),
             verified: 'none', verifiedRequested: false, verifyNote: '', banned: false, banExpiresAt: null, banReason: '',
-            isOnline: true, lastActiveAt: Date.now(), privacy: { showOnlineStatus: true, readReceipts: true, showProfileViews: true }, coins: 100, giftsReceived: 0, giftInventory: {}, receivedGifts: {}, followers: [], following: [], blockedUsers: [], favPerformances: [], pinnedPerfId: null, earnedFrames: [], activeFrame: 'none'
+            isOnline: true, lastActiveAt: Date.now(), privacy: { showOnlineStatus: true, readReceipts: true, showProfileViews: true }, coins: 500, trialVipUsed: true, giftsReceived: 0, giftInventory: {}, receivedGifts: {}, followers: [], following: [], blockedUsers: [], favPerformances: [], pinnedPerfId: null, earnedFrames: [], activeFrame: 'none', activeTitle: ''
           };
+          const official = state.users.find(u => (u.username || '').toLowerCase() === 'kilab');
+          if (official) {
+            nu.following.push(official.id);
+            official.followers = official.followers || [];
+            if (!official.followers.includes(nu.id)) official.followers.push(nu.id);
+            state.messages = state.messages || [];
+            state.messages.push({
+              id: 'm_welcome_' + nu.id,
+              from: official.id,
+              to: nu.id,
+              text: "KILAB'a hoş geldin! 🎤✨ Uygulamamızda topluluk kurallarına ve diğer kullanıcılara saygıya dikkat edilmelidir. Şarkıların, düetlerin ve eğlencenin tadını çıkar! 🎶🔥",
+              time: 'Şimdi',
+              createdAt: Date.now(),
+              read: false,
+              status: 'delivered',
+              requestStatus: 'accepted',
+              isAutoWelcome: true,
+              invitePerfId: null
+            });
+          }
           state.users.push(nu); state.currentUserId = nu.id; saveState(); closeModal();
           showToast('E-posta ile kayıt tamamlandı! 7 gün ücretsiz VIP denemen başladı.', 'success'); renderApp();
         }

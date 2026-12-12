@@ -79,12 +79,28 @@ function migrateUsers(st) {
   if (!st) return st;
   st = ensureOfficialKilabAccount(st);
   if (!Array.isArray(st.users)) return st;
+  let maxUid = st.users.reduce((mx, u) => {
+    const n = Number(u.uid);
+    return Number.isFinite(n) && n >= 1000000000 ? Math.max(mx, n) : mx;
+  }, 1000000000);
+  const seenUids = new Set(['1000000000']);
   st.users = st.users.map(u => {
     const copy = { ...u };
     if (copy.password && !copy.passwordHash) {
       copy.passwordHash = hashPassword(copy.password);
     }
     delete copy.password;
+    const isKilab = (copy.username || '').toLowerCase() === 'kilab';
+    if (isKilab) {
+      copy.uid = '1000000000';
+    } else {
+      const uidStr = String(copy.uid || '').trim();
+      if (!/^\d{10}$/.test(uidStr) || seenUids.has(uidStr)) {
+        maxUid += 1;
+        copy.uid = String(maxUid);
+      }
+      seenUids.add(String(copy.uid));
+    }
     return copy;
   });
   return st;
@@ -263,6 +279,20 @@ app.post('/api/auth/register', (req, res) => {
   if (official) {
     official.followers = official.followers || [];
     if (!official.followers.includes(newUserId)) official.followers.push(newUserId);
+    sharedState.messages = sharedState.messages || [];
+    sharedState.messages.push({
+      id: 'm_welcome_' + newUserId,
+      from: official.id,
+      to: newUserId,
+      text: "KILAB'a hoş geldin! 🎤✨ Uygulamamızda topluluk kurallarına ve diğer kullanıcılara saygıya dikkat edilmelidir. Şarkıların, düetlerin ve eğlencenin tadını çıkar! 🎶🔥",
+      time: 'Şimdi',
+      createdAt: Date.now(),
+      read: false,
+      status: 'delivered',
+      requestStatus: 'accepted',
+      isAutoWelcome: true,
+      invitePerfId: null
+    });
   }
   sharedState.users = [...users, newUser];
   persistSharedState(sharedState);

@@ -188,11 +188,19 @@ function loadSharedState() {
 
 let sharedState = loadSharedState();
 
+function supabaseHeaders(extra = {}) {
+  const h = { 'apikey': SUPABASE_KEY, ...extra };
+  if (SUPABASE_KEY && SUPABASE_KEY.startsWith('eyJ')) {
+    h['Authorization'] = 'Bearer ' + SUPABASE_KEY;
+  }
+  return h;
+}
+
 async function loadFromCloudIfConfigured() {
   if (SUPABASE_URL && SUPABASE_KEY) {
     try {
       const r = await fetch(`${SUPABASE_URL}/rest/v1/kilab_state?id=eq.main&select=data`, {
-        headers: { 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + SUPABASE_KEY }
+        headers: supabaseHeaders()
       });
       if (r.ok) {
         const rows = await r.json();
@@ -203,6 +211,9 @@ async function loadFromCloudIfConfigured() {
           console.log('Supabase veritabanından veriler yüklendi:', sharedState.users.length, 'kullanıcı');
           return;
         }
+      } else {
+        const errTxt = await r.text().catch(() => '');
+        console.warn('Supabase yükleme HTTP hatası:', r.status, errTxt.slice(0, 200));
       }
     } catch (e) { console.warn('Supabase yükleme hatası:', e.message); }
   }
@@ -289,12 +300,10 @@ async function pushCloudNow() {
     try {
       const r = await fetch(`${SUPABASE_URL}/rest/v1/kilab_state`, {
         method: 'POST',
-        headers: {
-          'apikey': SUPABASE_KEY,
-          'Authorization': 'Bearer ' + SUPABASE_KEY,
+        headers: supabaseHeaders({
           'Content-Type': 'application/json',
           'Prefer': 'resolution=merge-duplicates'
-        },
+        }),
         body: JSON.stringify({ id: 'main', data: sharedState, updated_at: new Date().toISOString() })
       });
       if (!r.ok) {
@@ -421,6 +430,15 @@ app.use(express.static(__dirname, {
 app.get('/', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.sendFile(path.join(__dirname, 'index.html'));
+});
+
+app.get('/api/health', async (req, res) => {
+  await cloudLoadPromise;
+  res.json({
+    ok: true,
+    supabaseConfigured: !!(SUPABASE_URL && SUPABASE_KEY),
+    usersCount: (sharedState && Array.isArray(sharedState.users)) ? sharedState.users.length : 0
+  });
 });
 
 app.post('/api/auth/register', rateLimit(15, 60000), async (req, res) => {
@@ -705,6 +723,53 @@ app.post('/api/chat/dm', async (req, res) => {
   res.json({ ok: true, message });
 });
 
+app.post('/api/live/leave', async (req, res) => {
+  await cloudLoadPromise;
+  const { roomId, userId, skipLeaveMsg } = req.body || {};
+  if (!sharedState || !roomId || !userId) return res.json({ ok: true });
+  const r = (sharedState.liveRooms || []).find(x => x.id === roomId);
+  if (r) {
+    r.activeParticipants = (r.activeParticipants || []).filter(x => x !== userId);
+    r.micQueue = (r.micQueue || []).filter(x => x !== userId);
+    r.mic2PendingRequests = (r.mic2PendingRequests || []).filter(x => x !== userId);
+    if (r.mic1UserId === userId) {
+      if (r.mic2UserId) { r.mic1UserId = r.mic2UserId; r.mic2UserId = null; }
+      else r.mic1UserId = r.micQueue.length ? r.micQueue.shift() : null;
+    }
+    if (r.mic2UserId === userId) r.mic2UserId = null;
+    if (!skipLeaveMsg) {
+      const u = (sharedState.users || []).find(x => x.id === userId);
+      r.messages = r.messages || [];
+      r.messages.push({ id: 'll_' + Date.now(), userId, isSystemEvent: true, text: `@${u ? u.username : 'kullanici'} canlı yayından ayrıldı.`, time: 'Şimdi', createdAt: Date.now() });
+    }
+    r.updatedAt = Date.now();
+    persistSharedState(sharedState);
+    broadcastState();
+  }
+  res.json({ ok: true });
+});
+
+app.post('/api/voice/leave', async (req, res) => {
+  await cloudLoadPromise;
+  const { roomId, userId, skipLeaveMsg } = req.body || {};
+  if (!sharedState || !roomId || !userId) return res.json({ ok: true });
+  const v = (sharedState.voiceRooms || []).find(x => x.id === roomId);
+  if (v) {
+    v.activeParticipants = (v.activeParticipants || []).filter(x => x !== userId);
+    v.seats = (v.seats || []).map(s => s === userId ? null : s);
+    v.selfMutedUsers = (v.selfMutedUsers || []).filter(x => x !== userId);
+    if (!skipLeaveMsg) {
+      const u = (sharedState.users || []).find(x => x.id === userId);
+      v.messages = v.messages || [];
+      v.messages.push({ id: 'vl_' + Date.now(), userId, isSystemEvent: true, text: `@${u ? u.username : 'kullanici'} sesli sohbet odasından ayrıldı.`, time: 'Şimdi', createdAt: Date.now() });
+    }
+    v.updatedAt = Date.now();
+    persistSharedState(sharedState);
+    broadcastState();
+  }
+  res.json({ ok: true });
+});
+
 app.post('/api/live/end', async (req, res) => {
   await cloudLoadPromise;
   const { roomId, userId } = req.body || {};
@@ -913,6 +978,10 @@ app.post('/api/room/kick', async (req, res) => {
   await cloudLoadPromise;
   const { kind, roomId, targetUserId } = req.body || {};
   if (!sharedState || !roomId || !targetUserId) return res.status(400).json({ ok: false });
+  const targetU = (sharedState.users || []).find(u => u.id === targetUserId);
+  if (targetU && (targetU.isOfficialAdminAccount || targetU.verified === 'black')) {
+    return res.status(403).json({ ok: false, error: 'Resmi Admin hesabı odadan atılamaz!' });
+  }
   if (kind === 'live') {
     const r = (sharedState.liveRooms || []).find(x => x.id === roomId);
     if (r) {
@@ -970,12 +1039,10 @@ app.post('/api/audio/upload', rateLimit(15, 60000), async (req, res) => {
       try {
         const upRes = await fetch(`${SUPABASE_URL}/storage/v1/object/kilab-audio/${id}`, {
           method: 'POST',
-          headers: {
-            'apikey': SUPABASE_KEY,
-            'Authorization': 'Bearer ' + SUPABASE_KEY,
+          headers: supabaseHeaders({
             'Content-Type': 'audio/' + mimeSub,
             'x-upsert': 'true'
-          },
+          }),
           body: buf
         });
         if (upRes.ok) {
@@ -1031,7 +1098,47 @@ app.post('/api/performances/comment', async (req, res) => {
   p.comments = Array.isArray(p.comments) ? p.comments : [];
   const comment = { id: 'cm_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), userId, text: clean, replyToUser: replyToUser || null, time: trNowStr(), createdAt: Date.now() };
   p.comments.push(comment);
+  const actor = (sharedState.users || []).find(u => u.id === userId);
   const owner = (sharedState.users || []).find(u => u.id === p.ownerId);
+  sharedState.notifications = sharedState.notifications || [];
+  const notifiedIds = new Set();
+  const mentionMatch = clean.match(/@([a-zA-Z0-9._-]+)/);
+  const replyUsername = String(replyToUser || (mentionMatch ? mentionMatch[1] : '')).replace(/^@/, '').toLowerCase();
+  if (replyUsername) {
+    const repliedU = (sharedState.users || []).find(u => (u.username || '').toLowerCase() === replyUsername);
+    if (repliedU && repliedU.id !== userId) {
+      notifiedIds.add(repliedU.id);
+      sharedState.notifications.unshift({
+        id: 'n_cmr_' + Date.now() + '_' + Math.random().toString(36).slice(2,5),
+        toUserId: repliedU.id,
+        fromUserId: userId,
+        text: `${actor ? actor.displayName : 'Bir kullanıcı'} yorumuna yanıt verdi: "${clean.slice(0,45)}"`,
+        icon: '💬',
+        targetTab: 'notifications',
+        perfId: p.id,
+        commentId: comment.id,
+        read: false,
+        time: trNowStr(),
+        createdAt: Date.now()
+      });
+    }
+  }
+  if (owner && owner.id !== userId && !notifiedIds.has(owner.id)) {
+    sharedState.notifications.unshift({
+      id: 'n_cm_' + Date.now() + '_' + Math.random().toString(36).slice(2,5),
+      toUserId: owner.id,
+      fromUserId: userId,
+      text: `${actor ? actor.displayName : 'Bir kullanıcı'} kaydına yorum yaptı: "${clean.slice(0,45)}"`,
+      icon: '💬',
+      targetTab: 'notifications',
+      perfId: p.id,
+      commentId: comment.id,
+      read: false,
+      time: trNowStr(),
+      createdAt: Date.now()
+    });
+  }
+  if (sharedState.notifications.length > 300) sharedState.notifications = sharedState.notifications.slice(0, 300);
   sharedState.activities = sharedState.activities || [];
   sharedState.activities.unshift({ id: 'act_' + Date.now() + '_' + Math.random().toString(36).slice(2,5), actorId: userId, type: 'comment', text: `${owner ? owner.displayName : 'Bir kullanıcı'} kullanıcısının kaydına yorum yaptı: "${clean.slice(0,40)}"`, perfId: p.id, songId: p.songId, createdAt: Date.now(), time: trNowStr() });
   if (sharedState.activities.length > 250) sharedState.activities = sharedState.activities.slice(0, 250);
@@ -1067,6 +1174,10 @@ app.post('/api/voice/seat', async (req, res) => {
     if (v.selfMutedUsers.includes(userId)) v.selfMutedUsers = v.selfMutedUsers.filter(id => id !== userId);
     else v.selfMutedUsers.push(userId);
   } else if (action === 'hostMute' && targetUserId) {
+    const targetU = (sharedState.users || []).find(u => u.id === targetUserId);
+    if (targetU && (targetU.isOfficialAdminAccount || targetU.verified === 'black')) {
+      return res.status(403).json({ ok: false, error: 'Resmi Admin hesabı susturulamaz!' });
+    }
     if (v.mutedUsers.includes(targetUserId)) v.mutedUsers = v.mutedUsers.filter(id => id !== targetUserId);
     else v.mutedUsers.push(targetUserId);
   }
@@ -1141,6 +1252,7 @@ app.post('/api/state', async (req, res) => {
         merged.weeklyFrameExpiresAt = prev.weeklyFrameExpiresAt;
         merged.earnedFrames = prev.earnedFrames;
         merged.shinyName = prev.shinyName;
+        merged.unlimitedArtistDuets = prev.unlimitedArtistDuets;
         merged.banned = prev.banned;
         merged.banExpiresAt = prev.banExpiresAt;
         merged.bannedUntil = prev.bannedUntil;
@@ -1193,6 +1305,9 @@ app.post('/api/state', async (req, res) => {
     const brandNewReps = incReps.filter(r => r && r.id && !existingIds.has(r.id));
     // Mevcut şikayetlerin durumunu (Çözüldü/Kapatıldı) ve admin yanıtlarını normal istemci asla geri alamaz!
     incoming.reports = [...brandNewReps, ...sharedState.reports];
+  }
+  if (sharedState && Array.isArray(sharedState.adminLogs) && !fromAdmin) {
+    incoming.adminLogs = sharedState.adminLogs;
   }
 
   // Şarkıları, performansları (beğeni/yorum/vokal dahil), canlı yayınları ve sesli odaları koruyarak birleştir

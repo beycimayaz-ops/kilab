@@ -10,6 +10,9 @@ const server = http.createServer(app);
 const wss = new WebSocketServer({ server });
 
 const DB_FILE = path.join(__dirname, 'kilab-db.json');
+const CLOUD_DB_URL = process.env.CLOUD_DB_URL || '';
+const CLOUD_DB_KEY = process.env.CLOUD_DB_KEY || '';
+const DEFAULT_WELCOME_TEXT = "KILAB'a hoş geldin! 🎤✨ Uygulamamızda topluluk kurallarına ve diğer kullanıcılara saygıya dikkat edilmelidir. Şarkıların, düetlerin ve eğlencenin tadını çıkar! 🎶🔥";
 
 function hashPassword(pw) {
   return crypto.createHash('sha256').update(String(pw || '')).digest('hex');
@@ -43,9 +46,11 @@ function ensureOfficialKilabAccount(st) {
       email: 'official@kilab.tl',
       passwordHash: hashPassword(crypto.randomBytes(16).toString('hex')),
       bio: 'KILAB Karaoke & Eğlence Resmi Platform Hesabı',
+      avatarDataUrl: '',
+      coverDataUrl: '',
       isOnline: true,
       lastActiveAt: Date.now(),
-      verified: true,
+      verified: 'black',
       isOfficialAdminAccount: true,
       shinyName: true,
       vipExpiresAt: Date.now() + 100 * 365 * 86400000,
@@ -56,9 +61,10 @@ function ensureOfficialKilabAccount(st) {
       giftsReceived: 0,
       receivedGifts: {},
       giftInventory: {},
-      earnedFrames: ['official-admin', 'gold-voice'],
+      earnedFrames: ['official-admin', 'goldvoice'],
       activeFrame: 'official-admin',
-      activeTitle: 'KILAB Resmi',
+      activeTitle: 'Lider Admin',
+      titleExpiresAt: null,
       followers: [],
       following: [],
       blockedUsers: [],
@@ -71,6 +77,9 @@ function ensureOfficialKilabAccount(st) {
       bannedUntil: null
     };
     st.users.unshift(official);
+  }
+  if (typeof st.autoWelcomeText !== 'string' || !st.autoWelcomeText.trim()) {
+    st.autoWelcomeText = DEFAULT_WELCOME_TEXT;
   }
   return st;
 }
@@ -118,11 +127,55 @@ function loadSharedState() {
 
 let sharedState = loadSharedState();
 
+async function loadFromCloudIfConfigured() {
+  if (!CLOUD_DB_URL) return;
+  try {
+    const headers = {};
+    if (CLOUD_DB_KEY) {
+      headers['X-Master-Key'] = CLOUD_DB_KEY;
+      headers['Authorization'] = 'Bearer ' + CLOUD_DB_KEY;
+    }
+    const res = await fetch(CLOUD_DB_URL, { headers });
+    if (!res.ok) return;
+    const json = await res.json();
+    const record = json.record || json.result || json;
+    if (record && Array.isArray(record.users)) {
+      sharedState = migrateUsers(record);
+      try { fs.writeFileSync(DB_FILE, JSON.stringify(sharedState), 'utf8'); } catch (e) {}
+      console.log('Bulut veritabanından veriler yüklendi:', sharedState.users.length, 'kullanıcı');
+    }
+  } catch (e) {
+    console.warn('Bulut veritabanı yükleme hatası:', e.message);
+  }
+}
+loadFromCloudIfConfigured();
+
+let cloudSaveTimer = null;
+function syncToCloudDebounced() {
+  if (!CLOUD_DB_URL || !sharedState) return;
+  if (cloudSaveTimer) clearTimeout(cloudSaveTimer);
+  cloudSaveTimer = setTimeout(async () => {
+    try {
+      const headers = { 'Content-Type': 'application/json' };
+      if (CLOUD_DB_KEY) {
+        headers['X-Master-Key'] = CLOUD_DB_KEY;
+        headers['Authorization'] = 'Bearer ' + CLOUD_DB_KEY;
+      }
+      await fetch(CLOUD_DB_URL, {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify(sharedState)
+      });
+    } catch (e) {}
+  }, 800);
+}
+
 function persistSharedState(nextState) {
   sharedState = migrateUsers(nextState);
   try {
     fs.writeFileSync(DB_FILE, JSON.stringify(sharedState), 'utf8');
   } catch (e) {}
+  syncToCloudDebounced();
 }
 
 function sanitizeUserForPublic(u, viewerId) {
@@ -185,7 +238,7 @@ app.use((req, res, next) => {
 
 // Ana siteden admin dosyasına erişimi tamamen engelle
 app.use((req, res, next) => {
-  if (req.path.toLowerCase().includes('admin')) {
+  if (req.path.toLowerCase().includes('admin') && !req.path.startsWith('/api/admin/')) {
     return res.status(404).send('Sayfa bulunamadı');
   }
   next();
@@ -215,7 +268,8 @@ app.post('/api/auth/register', (req, res) => {
   if (!sharedState) {
     sharedState = ensureOfficialKilabAccount({
       users: [], songs: [], performances: [], liveRooms: [], voiceRooms: [],
-      messages: [], notifications: [], reports: [], profileViews: [], activities: []
+      messages: [], notifications: [], reports: [], profileViews: [], activities: [],
+      autoWelcomeText: DEFAULT_WELCOME_TEXT
     });
   } else {
     sharedState = ensureOfficialKilabAccount(sharedState);
@@ -250,13 +304,13 @@ app.post('/api/auth/register', (req, res) => {
     coverDataUrl: '',
     isOnline: true,
     lastActiveAt: Date.now(),
-    verified: false,
+    verified: 'none',
     isOfficialAdminAccount: false,
     shinyName: false,
-    vipExpiresAt: Date.now() + 7 * 86400000, // Tek seferlik 7 günlük deneme VIP
+    vipExpiresAt: Date.now() + 7 * 86400000,
     vipPlan: 'trial',
     trialVipUsed: true,
-    coins: 500, // Tek seferlik ücretsiz 500 Coin hediye
+    coins: 500,
     dailyStarsUsed: 0,
     dailyStarsDate: new Date().toISOString().slice(0, 10),
     giftsReceived: 0,
@@ -265,6 +319,7 @@ app.post('/api/auth/register', (req, res) => {
     earnedFrames: [],
     activeFrame: 'none',
     activeTitle: '',
+    titleExpiresAt: null,
     followers: [],
     following: official ? [official.id] : [],
     blockedUsers: [],
@@ -284,7 +339,7 @@ app.post('/api/auth/register', (req, res) => {
       id: 'm_welcome_' + newUserId,
       from: official.id,
       to: newUserId,
-      text: "KILAB'a hoş geldin! 🎤✨ Uygulamamızda topluluk kurallarına ve diğer kullanıcılara saygıya dikkat edilmelidir. Şarkıların, düetlerin ve eğlencenin tadını çıkar! 🎶🔥",
+      text: sharedState.autoWelcomeText || DEFAULT_WELCOME_TEXT,
       time: 'Şimdi',
       createdAt: Date.now(),
       read: false,
@@ -352,7 +407,7 @@ app.post('/api/auth/update-profile', (req, res) => {
   if (typeof coverDataUrl === 'string') u.coverDataUrl = coverDataUrl;
 
   if (newPassword && String(newPassword).trim()) {
-    if (!currentPassword || u.passwordHash !== hashPassword(currentPassword)) {
+    if (!currentPassword || (u.passwordHash && u.passwordHash !== hashPassword(currentPassword))) {
       return res.status(403).json({ ok: false, error: 'Şifre değiştirmek için mevcut şifrenizi doğru girmelisiniz!' });
     }
     u.passwordHash = hashPassword(String(newPassword).trim());
@@ -360,6 +415,50 @@ app.post('/api/auth/update-profile', (req, res) => {
   persistSharedState(sharedState);
   broadcastState();
   res.json({ ok: true, user: sanitizeUserForPublic(u, u.id) });
+});
+
+// Admin Panel: kullanıcıya şifre & e-posta atama + resmi @kilab mesajı gönderme
+app.post('/api/admin/set-user-auth', (req, res) => {
+  const { userId, email, newPassword } = req.body || {};
+  if (!sharedState || !Array.isArray(sharedState.users)) {
+    return res.status(404).json({ ok: false, error: 'Veri bulunamadı.' });
+  }
+  const u = sharedState.users.find(x => x.id === userId);
+  if (!u) return res.status(404).json({ ok: false, error: 'Kullanıcı bulunamadı.' });
+  if (email && String(email).trim()) u.email = String(email).trim().toLowerCase();
+  if (newPassword && String(newPassword).trim()) {
+    u.passwordHash = hashPassword(String(newPassword).trim());
+  }
+  persistSharedState(sharedState);
+  broadcastState();
+  res.json({ ok: true });
+});
+
+app.post('/api/admin/send-official-message', (req, res) => {
+  const { toUserId, text } = req.body || {};
+  if (!sharedState || !text || !toUserId) {
+    return res.status(400).json({ ok: false, error: 'Hedef kullanıcı ve mesaj metni gerekli.' });
+  }
+  sharedState = ensureOfficialKilabAccount(sharedState);
+  const official = sharedState.users.find(u => (u.username || '').toLowerCase() === 'kilab');
+  if (!official) return res.status(404).json({ ok: false, error: 'Resmi @kilab hesabı bulunamadı.' });
+  sharedState.messages = sharedState.messages || [];
+  sharedState.messages.push({
+    id: 'm_adm_' + Date.now(),
+    from: official.id,
+    to: toUserId,
+    text: String(text).trim(),
+    time: 'Şimdi',
+    createdAt: Date.now(),
+    read: false,
+    status: 'delivered',
+    requestStatus: 'accepted',
+    isAutoWelcome: false,
+    invitePerfId: null
+  });
+  persistSharedState(sharedState);
+  broadcastState();
+  res.json({ ok: true });
 });
 
 app.get('/api/public-state', (req, res) => {
@@ -382,7 +481,12 @@ app.post('/api/state', (req, res) => {
     const prevUsersMap = new Map(sharedState.users.map(u => [u.id, u]));
     incoming.users = incoming.users.map(u => {
       const prev = prevUsersMap.get(u.id);
-      if (!prev) return u;
+      if (!prev) {
+        if (u.password && !u.passwordHash) {
+          u.passwordHash = hashPassword(u.password);
+        }
+        return u;
+      }
       return {
         ...prev,
         ...u,
@@ -396,7 +500,7 @@ app.post('/api/state', (req, res) => {
   if (sharedState && Array.isArray(sharedState.messages) && Array.isArray(incoming.messages)) {
     const incomingIds = new Set(incoming.messages.map(m => m.id));
     const preserved = sharedState.messages.filter(m => !incomingIds.has(m.id));
-    if (preserved.length && req.body.viewerId) {
+    if (preserved.length && (req.body.viewerId || incoming.messages.length === 0)) {
       incoming.messages = [...preserved, ...incoming.messages];
     }
   }

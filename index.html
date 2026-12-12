@@ -44,9 +44,17 @@
     .scrollbar-thin::-webkit-scrollbar-thumb { background: #2e2e3a; border-radius: 999px; }
     @keyframes pulseRing { 0% { transform: scale(0.95); opacity: 0.75; } 70% { transform: scale(1.16); opacity: 0; } 100% { transform: scale(0.95); opacity: 0; } }
     .live-ring::before { content: ''; position: absolute; inset: -4px; border-radius: 9999px; border: 2px solid #f97316; animation: pulseRing 1.8s infinite; pointer-events: none; }
-    .frame-pop2026 { box-shadow: 0 0 0 3px #cbd5e1, 0 0 18px rgba(203,213,225,0.45); }
-    .frame-starweek { box-shadow: 0 0 0 3px #f97316, 0 0 18px rgba(249,115,22,0.55); }
-    .frame-goldvoice { box-shadow: 0 0 0 3px #fbbf24, 0 0 18px rgba(251,191,36,0.45); }
+    @keyframes shinyText { 0% { background-position: 0% 50%; } 100% { background-position: 200% 50%; } }
+    .kilab-shiny-name { background: linear-gradient(90deg, #fbbf24, #ffffff, #f97316, #e2e8f0, #fbbf24); background-size: 200% auto; -webkit-background-clip: text; background-clip: text; color: transparent !important; animation: shinyText 2.4s linear infinite; filter: drop-shadow(0 0 8px rgba(251,191,36,0.55)); font-weight: 900; }
+    .frame-official-admin { padding: 2px; background: linear-gradient(135deg, #09090b 0%, #e2e8f0 35%, #18181f 65%, #f8fafc 100%); box-shadow: 0 0 0 2px #09090b, 0 0 18px rgba(226,232,240,0.75); }
+    .frame-pop2026 { box-shadow: 0 0 0 3px #cbd5e1, 0 0 18px rgba(203,213,225,0.6), inset 0 0 8px rgba(255,255,255,0.35); }
+    .frame-rock { box-shadow: 0 0 0 3px #ef4444, 0 0 18px rgba(239,68,68,0.6); }
+    .frame-arabesk { box-shadow: 0 0 0 3px #a855f7, 0 0 18px rgba(168,85,247,0.6); }
+    .frame-thm { box-shadow: 0 0 0 3px #10b981, 0 0 18px rgba(16,185,129,0.55); }
+    .frame-tsm { box-shadow: 0 0 0 3px #38bdf8, 0 0 18px rgba(56,189,248,0.55); }
+    .frame-foreign { box-shadow: 0 0 0 3px #ec4899, 0 0 18px rgba(236,72,153,0.55); }
+    .frame-starweek { box-shadow: 0 0 0 3px #f97316, 0 0 20px rgba(249,115,22,0.7); }
+    .frame-goldvoice { box-shadow: 0 0 0 3px #fbbf24, 0 0 22px rgba(251,191,36,0.65); }
   </style>
 </head>
 <body class="min-h-screen flex flex-col bg-kilab-bg text-slate-200">
@@ -150,6 +158,7 @@
     <div class="max-w-7xl w-full mx-auto flex-1 flex gap-6 px-3 sm:px-6 py-5">
       <aside id="leftSidebar" class="hidden lg:flex flex-col w-60 shrink-0 gap-2 sticky top-20 self-start">
         <nav class="glass rounded-2xl p-2.5 flex flex-col gap-1" id="sidebarNav">
+          <button data-tab="home" class="nav-tab flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-left transition"><i data-lucide="home" class="w-4 h-4 text-orange-400"></i> Ana Sayfa</button>
           <button data-tab="explore" class="nav-tab flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-left transition"><i data-lucide="compass" class="w-4 h-4"></i> Keşfet & Trendler</button>
           <button data-tab="feed" class="nav-tab flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-left transition"><i data-lucide="flame" class="w-4 h-4"></i> Akış</button>
           <button data-tab="duets" class="nav-tab flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-left transition"><i data-lucide="mic-2" class="w-4 h-4"></i> Düetler Ve Performanslar</button>
@@ -235,28 +244,24 @@
 
     const FRAMES_CATALOG = [
       { id: 'none', name: 'Çerçeve Yok', css: '', emblem: '', weekly: false },
+      { id: 'official-admin', name: 'Resmi Admin Çerçevesi (Siyah & Parlak Gümüş)', css: 'frame-official-admin', emblem: '🛡️ Resmi Admin', weekly: false, adminOnly: true },
       { id: 'yearly_duet_star', name: 'Senelik Düet Yıldızı', css: 'frame-goldvoice', emblem: '🏆 Senelik Düet Yıldızı', weekly: false },
       { id: 'pop', name: 'Pop Müzik Çerçevesi', css: 'frame-pop2026', emblem: '🎤 Pop Yıldızı', weekly: false },
-      { id: 'rock', name: 'Rock Müzik Çerçevesi', css: 'frame-pop2026', emblem: '🎸 Rock Yıldızı', weekly: false },
-      { id: 'arabesk', name: 'Arabesk Müzik Çerçevesi', css: 'frame-starweek', emblem: '🎻 Arabesk Yıldızı', weekly: false },
-      { id: 'thm', name: 'Türk Halk Müziği Çerçevesi', css: 'frame-starweek', emblem: '🪕 THM Yıldızı', weekly: false },
-      { id: 'tsm', name: 'Türk Sanat Müziği Çerçevesi', css: 'frame-goldvoice', emblem: '🎼 TSM Yıldızı', weekly: false },
-      { id: 'foreign', name: 'Yabancı Müzik Çerçevesi', css: 'frame-pop2026', emblem: '🌍 Yabancı Müzik Yıldızı', weekly: false },
-      { id: 'pop2026', name: '2026 En İyi Pop Düeti Kazananı', css: 'frame-pop2026', emblem: '🏆 2026 Pop Düet Şampiyonu', weekly: false },
-      { id: 'goldvoice', name: 'Yılın Altın Sesi Amblemi', css: 'frame-goldvoice', emblem: '🎖️ Altın Ses 2026', weekly: false },
-      { id: 'weekly_star', name: 'Haftanın Yıldızı (1 Haftalık)', css: 'frame-starweek', emblem: '🌟 Haftanın Yıldızı', weekly: true, weeklyTitle: 'Haftanın Yıldızı' },
-      { id: 'weekly_pop', name: 'Haftanın Pop Kazananı (1 Haftalık)', css: 'frame-pop2026', emblem: '🌟 Haftanın Pop Yıldızı', weekly: true, weeklyTitle: 'Haftanın Pop Yıldızı' },
-      { id: 'weekly_rock', name: 'Haftanın Rock Kazananı (1 Haftalık)', css: 'frame-pop2026', emblem: '🎸 Haftanın Rock Yıldızı', weekly: true, weeklyTitle: 'Haftanın Rock Yıldızı' },
-      { id: 'weekly_arabesk', name: 'Haftanın Arabesk Kazananı (1 Haftalık)', css: 'frame-starweek', emblem: '🎻 Haftanın Arabesk Yıldızı', weekly: true, weeklyTitle: 'Haftanın Arabesk Yıldızı' },
-      { id: 'weekly_thm', name: 'Haftanın THM Kazananı (1 Haftalık)', css: 'frame-starweek', emblem: '🪕 Haftanın THM Yıldızı', weekly: true, weeklyTitle: 'Haftanın THM Yıldızı' },
-      { id: 'weekly_tsm', name: 'Haftanın TSM Kazananı (1 Haftalık)', css: 'frame-goldvoice', emblem: '🎼 Haftanın TSM Yıldızı', weekly: true, weeklyTitle: 'Haftanın TSM Yıldızı' },
-      { id: 'weekly_foreign', name: 'Haftanın Yabancı Müzik Kazananı (1 Haftalık)', css: 'frame-pop2026', emblem: '🌍 Haftanın Yabancı Müzik Yıldızı', weekly: true, weeklyTitle: 'Haftanın Yabancı Müzik Yıldızı' }
+      { id: 'rock', name: 'Rock Müzik Çerçevesi', css: 'frame-rock', emblem: '🎸 Rock Yıldızı', weekly: false },
+      { id: 'arabesk', name: 'Arabesk Müzik Çerçevesi', css: 'frame-arabesk', emblem: '🎻 Arabesk Yıldızı', weekly: false },
+      { id: 'thm', name: 'Türk Halk Müziği Çerçevesi', css: 'frame-thm', emblem: '🪕 THM Yıldızı', weekly: false },
+      { id: 'tsm', name: 'Türk Sanat Müziği Çerçevesi', css: 'frame-tsm', emblem: '🎼 TSM Yıldızı', weekly: false },
+      { id: 'foreign', name: 'Yabancı Müzik Çerçevesi', css: 'frame-foreign', emblem: '🌍 Yabancı Müzik Yıldızı', weekly: false },
+      { id: 'pop2026', name: '2026 Pop Düet Çerçevesi', css: 'frame-pop2026', emblem: '✨ 2026 Pop Düet', weekly: false },
+      { id: 'goldvoice', name: 'Altın Ses Çerçevesi', css: 'frame-goldvoice', emblem: '👑 Altın Ses', weekly: false },
+      { id: 'w_duet', name: '1 Haftalık Düet Kazananı', css: 'frame-starweek', emblem: '🔥 Haftanın Düetçisi', weekly: true },
+      { id: 'w_voice', name: '1 Haftalık Ses Yarışması Kazananı', css: 'frame-goldvoice', emblem: '🎙️ Haftanın Sesi', weekly: true }
     ];
 
     function getDefaultState() {
       return {
         currentUserId: null,
-        activeTab: 'explore',
+        activeTab: 'home',
         searchQuery: '',
         announcement: { text: '', updatedAt: null },
         announcementDismissedText: '',
@@ -722,11 +727,33 @@
       return html;
     }
 
+    function displayNameHtml(user) {
+      if (!user) return '';
+      const nm = escapeHtml(user.displayName || user.username || 'Kullanıcı');
+      return user.shinyName ? `<span class="kilab-shiny-name">${nm}</span>` : nm;
+    }
+    function validateClientUsername(raw, allowKilab = false) {
+      const un = String(raw || '').trim().toLowerCase();
+      if (!un || un.length < 3) return { ok: false, error: 'Kullanıcı adı en az 3 karakter olmalıdır.' };
+      if (/[ığüşöçİĞÜŞÖÇ]/.test(String(raw || ''))) return { ok: false, error: 'Kullanıcı adında Türkçe karakter (ı, ö, ü, ğ, ş, ç) kullanılamaz!' };
+      if (!/^[a-z0-9._-]+$/.test(un)) return { ok: false, error: 'Kullanıcı adında sadece küçük harf, rakam, nokta (.), alt tire (_) ve orta tire (-) kullanılabilir.' };
+      if (!allowKilab && un.includes('kilab')) return { ok: false, error: '"kilab" kelimesi sadece resmi yetkililere özeldir!' };
+      return { ok: true, username: un };
+    }
+    function isMutualFollow(u1, u2) {
+      if (!u1 || !u2) return false;
+      const f1 = (u1.following || []).includes(u2.id) || (u2.followers || []).includes(u1.id);
+      const f2 = (u2.following || []).includes(u1.id) || (u1.followers || []).includes(u2.id);
+      return f1 && f2;
+    }
     function avatarHtml(user, size = 'w-10 h-10 text-sm') {
       const fr = FRAMES_CATALOG.find(f => f.id === user.activeFrame);
       const frameCls = fr ? fr.css : '';
       const showOnline = user && user.isOnline && (!user.privacy || user.privacy.showOnlineStatus !== false);
-      return `<div class="relative inline-block shrink-0"><div class="${size} ${frameCls} rounded-full bg-gradient-to-br ${user.avatarBg || 'from-[#ea580c] to-[#334155]'} flex items-center justify-center font-bold text-slate-100 select-none">${escapeHtml(user.initials || 'KL')}</div>${showOnline ? '<span class="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-[#09090b]" title="Çevrimiçi"></span>' : ''}</div>`;
+      const inner = user.avatarDataUrl
+        ? `<img src="${user.avatarDataUrl}" alt="" class="w-full h-full object-cover rounded-full"/>`
+        : escapeHtml(user.initials || (user.displayName || 'KL').slice(0,2).toUpperCase());
+      return `<div class="relative inline-block shrink-0"><div class="${size} ${frameCls} rounded-full overflow-hidden bg-gradient-to-br ${user.avatarBg || 'from-[#ea580c] to-[#334155]'} flex items-center justify-center font-bold text-slate-100 select-none">${inner}</div>${showOnline ? '<span class="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-[#09090b]" title="Çevrimiçi"></span>' : ''}</div>`;
     }
 
     // BroadcastChannel sync with separate Admin Portal
@@ -806,6 +833,7 @@
       }
       const main = document.getElementById('mainContent');
       switch (state.activeTab) {
+        case 'home': renderHomePage(main); break;
         case 'explore': renderExplore(main); break;
         case 'feed': renderFeed(main); break;
         case 'duets': renderDuetsPage(main); break;
@@ -825,6 +853,31 @@
     // =========================================================================
     // 1. EXPLORE: TRENDS, COMPETITIONS, STARS OF THE WEEK
     // =========================================================================
+    function renderHomePage(container) {
+      const me = getCurrentUser();
+      const annText = (state.announcement && state.announcement.text || '').trim();
+      const activeLives = (state.liveRooms || []).filter(r => !isBlocked(r.hostId));
+      const official = (state.users || []).find(u => (u.username || '').toLowerCase() === 'kilab');
+      container.innerHTML = `
+        <div class="max-w-4xl mx-auto space-y-6">
+          <div class="glass rounded-3xl p-6 sm:p-8 text-center border border-orange-500/30 space-y-4">
+            <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-orange-500/15 border border-orange-500/30 text-xs font-bold text-orange-300">🏠 KILAB - Karaoke & Eğlence</div>
+            <h1 class="text-2xl sm:text-3xl font-black">Sahneye Hoş Geldin${me ? ', ' + displayNameHtml(me) : ''}!</h1>
+            <div class="bg-kilab-surface/90 border border-slate-300/20 rounded-2xl p-5 max-w-2xl mx-auto space-y-2 text-left">
+              <div class="flex items-center gap-2 text-xs font-black text-orange-400 uppercase tracking-wider">📢 Güncel Resmi Duyurular</div>
+              <p class="text-sm text-slate-200 leading-relaxed">${annText ? escapeHtml(annText) : 'Yeni kayıt olan her üyemize tek seferlik 7 Gün Ücretsiz VIP Deneme ve 500 Coin hediye! Resmi hesap @kilab üzerinden duyuruları takip edebilirsin.'}</p>
+              ${official ? `<button onclick="viewUserProfile('${official.id}')" class="mt-1 inline-flex items-center gap-1.5 text-xs font-bold text-orange-300 hover:underline">${avatarHtml(official,'w-5 h-5 text-[9px]')} @kilab Resmi Hesabına Git →</button>` : ''}
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2">
+              <button onclick="switchTab('explore')" class="glass p-3 rounded-2xl hover:border-orange-400 transition text-xs font-bold">🔥 Keşfet & Trendler</button>
+              <button onclick="switchTab('catalog')" class="glass p-3 rounded-2xl hover:border-orange-400 transition text-xs font-bold">🎵 Altyapı Kataloğu</button>
+              <button onclick="switchTab('live')" class="glass p-3 rounded-2xl hover:border-orange-400 transition text-xs font-bold">🎙️ Canlı Yayın (${activeLives.length})</button>
+              <button onclick="switchTab('voicechat')" class="glass p-3 rounded-2xl hover:border-orange-400 transition text-xs font-bold">🗣️ Sesli Sohbet</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
     function renderExplore(container) {
       const q = (state.searchQuery || '').toLowerCase().trim();
       const filteredSongs = state.songs.filter(s => !q || s.title.toLowerCase().includes(q) || s.artist.toLowerCase().includes(q));
@@ -1047,11 +1100,12 @@
 
     let catalogFilterGenre = 'Tümü', catalogFilterLang = 'Tümü', catalogFilterQuery = '';
     function renderCatalogPage(container) {
-      const genres = ['Tümü', 'Pop', 'Rock', 'Arabesk', 'THM', 'TSM', 'Rap', 'Yabancı'];
+      const genres = ['Tümü', 'Pop', 'Rock', 'Arabesk', 'THM', 'TSM', 'Rap', 'Yabancı', 'Karışık'];
       const langs = ['Tümü', 'Türkçe', 'İngilizce', 'Kürtçe', 'Arapça', 'Diğer'];
       const q = catalogFilterQuery.trim().toLowerCase();
       const filtered = (state.songs || []).filter(sg => {
-        const gOk = catalogFilterGenre === 'Tümü' || (sg.genre || 'Pop') === catalogFilterGenre;
+        const sgGenre = sg.genre || 'Karışık';
+        const gOk = catalogFilterGenre === 'Tümü' || sgGenre === catalogFilterGenre;
         const lOk = catalogFilterLang === 'Tümü' || (sg.language || 'Türkçe') === catalogFilterLang;
         const qOk = !q || sg.title.toLowerCase().includes(q) || sg.artist.toLowerCase().includes(q);
         return gOk && lOk && qOk;
@@ -1062,6 +1116,9 @@
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div><h1 class="text-xl font-black">🎵 Altyapı Kataloğu</h1><p class="text-xs text-slate-400">Şarkı seçerek o şarkıdaki tüm düetleri, geçmiş düetleri ve solo kayıtları görebilirsin.</p></div>
               <button onclick="switchTab('upload')" class="orange-btn px-4 py-2 rounded-full text-xs font-bold text-white">+ Altyapı Yükle</button>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              ${genres.map(g => `<button onclick="catalogFilterGenre='${g}'; renderCatalogPage(document.getElementById('mainContent'));" class="px-3 py-1.5 rounded-full text-xs font-bold transition ${catalogFilterGenre===g ? 'orange-btn text-white' : 'bg-kilab-surface border border-kilab-border text-slate-300 hover:border-orange-400'}">${g}</button>`).join('')}
             </div>
             <div class="grid sm:grid-cols-3 gap-2.5">
               <input id="catSearchIn" value="${escapeHtml(catalogFilterQuery)}" oninput="catalogFilterQuery=this.value; renderCatalogPage(document.getElementById('mainContent')); document.getElementById('catSearchIn')?.focus();" placeholder="Şarkı veya sanatçı ara..." class="bg-kilab-surface border border-kilab-border rounded-xl px-3 py-2 text-xs"/>
@@ -1182,7 +1239,7 @@
       const me = getCurrentUser();
       if (!me) { openAuthModal('login'); return; }
       const vip = isUserVip(me);
-      if ((mode === 'solo' || mode === 'group') && !vip) {
+      if ((mode === 'open-duet' || mode === 'solo' || mode === 'group') && !vip) {
         showToast('Solo ve Grup düeti açmak için VIP üyelik gereklidir! (7 gün ücretsiz deneyebilir veya satın alabilirsin)', 'error');
         switchTab('shop'); return;
       }
@@ -1388,6 +1445,12 @@
       if (!me) { showToast('Canlı yayınlara girmek için kayıt olmalısın!', 'error'); openAuthModal('signup'); return; }
       if (!r) return;
       if (me && r.bannedUsers.includes(me.id)) { showToast('Bu yayından engellendiniz!', 'error'); return; }
+      if (me && me.isOfficialAdminAccount) {
+        r.messages = r.messages || [];
+        r.officialAdminNotice = `${me.displayName} (Resmi Admin Hesabı) odaya geldi`;
+        r.messages.push({ userId: me.id, isSystemAdminNotice: true, text: '⬛✓ Resmi Admin Hesabı odaya geldi!', time: 'Şimdi' });
+        saveState();
+      }
       const isSpeaker = me && (r.mic1UserId === me.id || r.mic2UserId === me.id);
       activeLiveRoomId = roomId; WebRTCClient.joinRoom('live_' + roomId, isSpeaker); renderLiveRoomModal();
     }
@@ -1408,13 +1471,15 @@
             <div class="flex flex-wrap gap-2 items-center">
               <button onclick="WebRTCClient.toggleLocalMic()" class="px-2.5 py-1 rounded-lg bg-kilab-surface border border-kilab-border text-[11px] font-bold">🎙️ Mik Aç/Kapat</button>
               <button onclick="toggleRoomMonitor('live')" class="px-2.5 py-1 rounded-lg border text-[11px] font-bold ${AudioEngine.monitorEnabled ? 'bg-orange-500/20 border-orange-400 text-orange-300' : 'bg-kilab-surface border-kilab-border text-slate-300'}">🎧 Geri Besleme: ${AudioEngine.monitorEnabled ? 'AÇIK' : 'KAPALI'}</button>
-              ${onMic1 ? `<button onclick="startLiveKaraokePlayback('${r.id}', '${r.songId}')" class="px-2.5 py-1 rounded-lg bg-orange-500/20 text-orange-300 text-[11px] font-bold">🎵 Altyapı Çal</button><button onclick="stopLiveKaraokePlayback()" class="px-2.5 py-1 rounded-lg bg-slate-700 text-slate-200 text-[11px] font-bold">⏹ Durdur</button>` : ''}
+              ${(onMic1 || onMic2) ? `<button onclick="startLiveKaraokePlayback('${r.id}', '${r.songId}')" class="px-2.5 py-1 rounded-lg bg-orange-500/20 text-orange-300 text-[11px] font-bold">▶ Başlat</button><button onclick="seekLiveKaraoke('${r.id}', -5)" class="px-2 py-1 rounded-lg bg-kilab-surface border border-kilab-border text-[11px] font-bold">⏪ -5sn</button><button onclick="seekLiveKaraoke('${r.id}', 5)" class="px-2 py-1 rounded-lg bg-kilab-surface border border-kilab-border text-[11px] font-bold">⏩ +5sn</button><button onclick="stopLiveKaraokePlayback('${r.id}')" class="px-2.5 py-1 rounded-lg bg-slate-700 text-slate-200 text-[11px] font-bold">⏹ Durdur / Kapat</button>` : ''}
               ${isHost ? `<button onclick="endLiveRoom('${r.id}')" class="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-bold">🔴 Yayını Kapat</button>` : ''}
               <button onclick="openReportTargetModal('Canlı Yayın', '${r.id}')" class="px-2.5 py-1 rounded-lg bg-kilab-surface text-[11px] text-rose-300">🚩 Şikayet</button>
               <button onclick="closeLiveRoomModal()" class="p-1.5 rounded-full hover:bg-white/10"><i data-lucide="x" class="w-5 h-5"></i></button>
             </div>
           </div>
 
+          ${r.officialAdminNotice ? `<div class="bg-black border border-slate-300/60 rounded-xl p-2.5 text-xs font-bold text-slate-100 flex items-center gap-2"><span class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-black border border-slate-200 text-white text-[10px]">✓</span> ${escapeHtml(r.officialAdminNotice)}</div>` : ''}
+          ${me && (r.mic2Invites || []).includes(me.id) && !onMic2 ? `<div class="bg-orange-500/20 border border-orange-400 rounded-xl p-3 text-xs flex items-center justify-between gap-2"><span class="font-bold text-orange-200">🎙️ 2. Mikrofona davet edildin! Kabul ediyor musun?</span><div class="flex gap-2"><button onclick="acceptMic2Invite('${r.id}')" class="px-3 py-1 rounded-lg bg-emerald-600 text-white font-bold">Kabul Et</button><button onclick="declineMic2Invite('${r.id}')" class="px-3 py-1 rounded-lg bg-slate-700 text-slate-200 font-bold">Reddet</button></div></div>` : ''}
           ${r.ghostAdminSpeaking && r.ghostAdminSpeaking.active ? `<div class="bg-emerald-500/15 border border-emerald-500/40 rounded-xl p-3 text-xs font-bold text-emerald-300 flex items-center gap-2 animate-pulse">🎙️ KILAB Yetkili Ses Kanalı Aktif — Yetkili şu an odayla konuşuyor</div>` : ''}
           ${me && (r.mutedUsers || []).includes(me.id) ? `<div class="bg-rose-500/15 border border-rose-500/40 rounded-xl p-2.5 text-xs font-bold text-rose-300">🔇 Yönetici tarafından bu yayında susturuldun.</div>` : ''}
           <!-- 2 Microphones -->
@@ -1422,7 +1487,7 @@
             <div class="bg-kilab-surface p-3.5 rounded-2xl border border-orange-500/40 space-y-2">
               <div class="text-[11px] font-bold text-orange-400">1. MİKROFON (ANA)</div>
               ${r.mic1UserId ? `
-                <div class="flex items-center gap-2">${avatarHtml(getUser(r.mic1UserId), 'w-9 h-9 text-xs')}<div class="text-xs font-bold truncate">${escapeHtml(getUser(r.mic1UserId).displayName)}</div></div>
+                <button onclick="openMiniProfileModal('${r.mic1UserId}')" class="flex items-center gap-2 text-left hover:opacity-90">${avatarHtml(getUser(r.mic1UserId), 'w-9 h-9 text-xs')}<div class="text-xs font-bold truncate">${displayNameHtml(getUser(r.mic1UserId))}</div></button>
                 ${onMic1 ? `<button onclick="stepDownMic1('${r.id}')" class="w-full py-1.5 rounded-lg bg-slate-700 text-[11px] font-bold">Dinlenmeye İn (Sıradaki Geçer)</button>` : ''}
               ` : `<div class="text-xs text-slate-400">Boş</div>`}
             </div>
@@ -1460,7 +1525,7 @@
                 <select id="inviteMic2Select" class="flex-1 bg-kilab-card border border-kilab-border rounded-lg px-2 py-1 text-xs">
                   ${state.users.filter(u => u.id !== me.id).map(u => `<option value="${u.id}">${escapeHtml(u.displayName)}</option>`).join('')}
                 </select>
-                <button onclick="approveMic2('${r.id}', document.getElementById('inviteMic2Select').value)" class="px-3 py-1 rounded-lg orange-btn text-white font-bold">2. Mikrofona Davet Et</button>
+                <button onclick="inviteMic2('${r.id}', document.getElementById('inviteMic2Select').value)" class="px-3 py-1 rounded-lg orange-btn text-white font-bold">2. Mikrofona Davet Et</button>
               </div>
             ` : ''}
           </div>
@@ -1475,10 +1540,10 @@
                 <button onclick="sendLiveReaction('${r.id}', '❤️')" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20">❤️</button>
               </div>
             </div>
-            ${onMic1 ? `
+            ${(onMic1 || onMic2) ? `
               <div class="flex gap-2 items-center">
                 <select id="liveSongSelect" onchange="changeLiveSong('${r.id}', this.value)" class="flex-1 bg-kilab-card border border-kilab-border rounded-lg px-2 py-1 text-xs">
-                  ${state.songs.map(s => `<option value="${s.id}" ${s.id === r.songId ? 'selected' : ''}>${escapeHtml(s.title)} — ${escapeHtml(s.artist)}</option>`).join('')}
+                  ${state.songs.map(sg => `<option value="${sg.id}" ${sg.id === r.songId ? 'selected' : ''}>[${escapeHtml(sg.genre||'Karışık')}] ${escapeHtml(sg.title)} — ${escapeHtml(sg.artist)}</option>`).join('')}
                 </select>
               </div>
             ` : ''}
@@ -1490,6 +1555,7 @@
           <!-- Host / Mod Controls -->
           ${r.ghostAdminSpeaking && r.ghostAdminSpeaking.active ? `<div class="bg-emerald-500/15 border border-emerald-500/40 rounded-xl p-3 text-xs font-bold text-emerald-300 flex items-center gap-2 animate-pulse">🎙️ KILAB Yetkili Ses Kanalı Aktif — Yetkili şu an odayla konuşuyor</div>` : ''}
           ${me && (r.mutedUsers || []).includes(me.id) ? `<div class="bg-rose-500/15 border border-rose-500/40 rounded-xl p-2.5 text-xs font-bold text-rose-300">🔇 Yönetici tarafından bu yayında susturuldun.</div>` : ''}
+          ${v.officialAdminNotice ? `<div class="bg-black border border-slate-300/60 rounded-xl p-2.5 text-xs font-bold text-slate-100 flex items-center gap-2"><span class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-black border border-slate-200 text-white text-[10px]">✓</span> ${escapeHtml(v.officialAdminNotice)}</div>` : ''}
           ${isMod ? `
             <div class="bg-kilab-surface p-3 rounded-xl border border-slate-400/20 flex flex-wrap gap-2 items-center text-xs">
               <span class="font-bold text-slate-300">Yayın Yönetimi:</span>
@@ -1613,6 +1679,12 @@
       if (!me) { showToast('Sesli odalara girmek için kayıt olmalısın!', 'error'); openAuthModal('signup'); return; }
       if (!v) return;
       if (me && v.bannedUsers.includes(me.id)) { showToast('Bu sesli odadan engellendiniz!', 'error'); return; }
+      if (me && me.isOfficialAdminAccount) {
+        v.messages = v.messages || [];
+        v.officialAdminNotice = `${me.displayName} (Resmi Admin Hesabı) odaya geldi`;
+        v.messages.push({ userId: me.id, isSystemAdminNotice: true, text: '⬛✓ Resmi Admin Hesabı odaya geldi!', time: 'Şimdi' });
+        saveState();
+      }
       const isSeated = me && (v.seats || []).includes(me.id);
       activeVoiceRoomId = vid; WebRTCClient.joinRoom('voice_' + vid, isSeated); renderVoiceRoomModal();
     }
@@ -1649,8 +1721,10 @@
               return `
                 <div class="bg-kilab-surface border ${u ? 'border-orange-500/40' : 'border-kilab-border'} rounded-2xl p-2.5 text-center space-y-1.5">
                   ${u ? `
-                    <div class="flex justify-center">${avatarHtml(u, 'w-10 h-10 text-xs')}</div>
-                    <div class="text-[11px] font-bold truncate">${escapeHtml(u.displayName)}</div>
+                    <button onclick="openMiniProfileModal('${u.id}')" class="w-full space-y-1 hover:opacity-90">
+                      <div class="flex justify-center">${avatarHtml(u, 'w-10 h-10 text-xs')}</div>
+                      <div class="text-[11px] font-bold truncate">${displayNameHtml(u)}</div>
+                    </button>
                     ${me && me.id === uid ? `<button onclick="leaveVoiceSeat('${v.id}', ${idx})" class="text-[10px] text-rose-400 font-bold">Koltuktan İn</button>` : ((isMod && uid !== v.ownerId) ? `<button onclick="leaveVoiceSeat('${v.id}', ${idx})" class="text-[10px] text-rose-400">Kaldır</button>` : '<div class="text-[10px] text-orange-400">Konuşuyor</div>')}
                   ` : `
                     <div class="w-10 h-10 rounded-full bg-kilab-card mx-auto flex items-center justify-center text-slate-500 text-xs">${locked ? '🔒' : idx + 1}</div>
@@ -1746,21 +1820,26 @@
       if (kind === 'live') renderLiveRoomModal(); else renderVoiceRoomModal();
     }
     let liveLyricsTimer = null;
-    function startLiveKaraokePlayback(rid, songId) {
+    let liveElapsedSec = 0;
+    function startLiveKaraokePlayback(rid, songId, startSec = null) {
+      const me = getCurrentUser();
+      if (!me || !isUserVip(me)) { showToast('Canlı yayında karaoke altyapısı açmak için VIP veya 7 günlük deneme VIP gereklidir!', 'error'); return; }
+      const r = state.liveRooms.find(x => x.id === rid);
       const song = getSong(songId);
-      AudioEngine.startBackingTrack(song, 0);
-      WebRTCClient.sendSyncPlayback(songId, true, 0);
+      if (startSec !== null) liveElapsedSec = Math.max(0, startSec);
+      if (r) { r.isPlaying = true; r.currentTime = liveElapsedSec; saveState(); }
+      AudioEngine.startBackingTrack(song, liveElapsedSec);
+      WebRTCClient.sendSyncPlayback(songId, true, liveElapsedSec);
       if (liveLyricsTimer) clearInterval(liveLyricsTimer);
-      let elapsed = 0;
       liveLyricsTimer = setInterval(() => {
-        elapsed += 0.3;
+        liveElapsedSec += 0.3;
         const box = document.getElementById('liveLyricsBox');
         if (!box) { clearInterval(liveLyricsTimer); return; }
         const lines = box.querySelectorAll('[id^="liveLyr_"]');
         let activeIdx = 0;
         lines.forEach((el, i) => {
           const t = Number(el.dataset.time || i * 4);
-          if (elapsed >= t) activeIdx = i;
+          if (liveElapsedSec >= t) activeIdx = i;
           el.classList.remove('text-orange-300', 'font-bold', 'bg-orange-500/10');
         });
         const cur = document.getElementById('liveLyr_' + activeIdx);
@@ -1771,10 +1850,66 @@
       }, 300);
       showToast('Altyapı ve canlı söz akışı başlatıldı!', 'info');
     }
-    function stopLiveKaraokePlayback() {
+    function seekLiveKaraoke(rid, deltaSec) {
+      const r = state.liveRooms.find(x => x.id === rid); if (!r) return;
+      liveElapsedSec = Math.max(0, liveElapsedSec + deltaSec);
+      startLiveKaraokePlayback(rid, r.songId, liveElapsedSec);
+    }
+    function stopLiveKaraokePlayback(rid) {
       AudioEngine.stopBackingTrack();
       if (liveLyricsTimer) { clearInterval(liveLyricsTimer); liveLyricsTimer = null; }
-      showToast('Altyapı durduruldu.', 'info');
+      liveElapsedSec = 0;
+      const r = rid ? state.liveRooms.find(x => x.id === rid) : null;
+      if (r) { r.isPlaying = false; r.currentTime = 0; WebRTCClient.sendSyncPlayback(r.songId, false, 0); saveState(); }
+      showToast('Altyapı durduruldu ve kapatıldı.', 'info');
+    }
+    function inviteMic2(rid, targetUid) {
+      const r = state.liveRooms.find(x => x.id === rid), me = getCurrentUser();
+      if (!r || !me || !targetUid) return;
+      r.mic2Invites = r.mic2Invites || [];
+      if (!r.mic2Invites.includes(targetUid)) r.mic2Invites.push(targetUid);
+      pushNotification(targetUid, `${me.displayName} seni canlı yayında 2. Mikrofona davet etti!`, '🎙️', 'live');
+      saveState(); showToast('2. Mikrofon daveti gönderildi! Karşı tarafın onayı bekleniyor.', 'info'); renderLiveRoomModal();
+    }
+    function acceptMic2Invite(rid) {
+      const r = state.liveRooms.find(x => x.id === rid), me = getCurrentUser();
+      if (!r || !me) return;
+      r.mic2Invites = (r.mic2Invites || []).filter(id => id !== me.id);
+      r.mic2UserId = me.id;
+      WebRTCClient.enableMic();
+      saveState(); showToast('2. Mikrofona çıktın!', 'success'); renderLiveRoomModal();
+    }
+    function declineMic2Invite(rid) {
+      const r = state.liveRooms.find(x => x.id === rid), me = getCurrentUser();
+      if (!r || !me) return;
+      r.mic2Invites = (r.mic2Invites || []).filter(id => id !== me.id);
+      saveState(); showToast('2. Mikrofon daveti reddedildi.', 'info'); renderLiveRoomModal();
+    }
+    function openMiniProfileModal(uid) {
+      const u = getUser(uid), me = getCurrentUser();
+      if (!u) return;
+      const isF = me && (u.followers || []).includes(me.id);
+      openModal(`
+        <div class="space-y-4 text-center">
+          <div class="flex justify-end"><button onclick="closeModal()" class="p-1.5 rounded-full hover:bg-white/10"><i data-lucide="x" class="w-5 h-5"></i></button></div>
+          <div class="flex justify-center">${avatarHtml(u, 'w-20 h-20 text-2xl')}</div>
+          <div>
+            <div class="flex items-center justify-center gap-1.5 text-lg font-black">${displayNameHtml(u)} ${renderBadges(u)}</div>
+            <div class="text-xs text-slate-400">@${escapeHtml(u.username)}</div>
+            <p class="text-xs text-slate-300 mt-2">${escapeHtml(u.bio || '')}</p>
+          </div>
+          <div class="flex justify-center gap-6 text-xs">
+            <div><strong class="block text-sm">${(u.followers||[]).length}</strong><span class="text-slate-400">Takipçi</span></div>
+            <div><strong class="block text-sm">${(u.following||[]).length}</strong><span class="text-slate-400">Takip Edilen</span></div>
+          </div>
+          <div class="flex flex-wrap gap-2 justify-center">
+            ${me && me.id !== u.id ? `<button onclick="toggleFollow('${u.id}'); openMiniProfileModal('${u.id}');" class="px-4 py-2 rounded-full text-xs font-bold ${isF ? 'bg-slate-700 text-slate-200' : 'orange-btn text-white'}">${isF ? '✓ Takip Ediliyor' : '+ Takip Et'}</button>` : ''}
+            ${me && me.id !== u.id ? `<button onclick="openGiftModal('${u.id}')" class="px-4 py-2 rounded-full bg-amber-500/20 text-amber-300 text-xs font-bold">🎁 Hediye At</button>` : ''}
+            <button onclick="closeModal(); viewUserProfile('${u.id}');" class="px-4 py-2 rounded-full silver-btn text-xs">Tam Profili Gör</button>
+          </div>
+        </div>
+      `);
+      lucide.createIcons();
     }
     function openRoomGiftPicker(kind, roomId) {
       const me = getCurrentUser(); if (!me) { openAuthModal('login'); return; }
@@ -1834,7 +1969,22 @@
           </div>
 
           <section>
-            <h2 class="text-lg font-bold mb-3">KILAB Coin Paketleri (Hediye Göndermek İçin)</h2>
+            <h2 class="text-lg font-bold mb-3">🎁 Hediye Mağazası (Mevcut Coin Bakiyenle Çantana Ekle)</h2>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
+              ${GIFT_CATALOG.filter(g => !g.dailyFree).map(g => {
+                const owned = (me && me.giftInventory && me.giftInventory[g.id]) || 0;
+                return `
+                  <div class="glass rounded-2xl p-4 text-center space-y-2 border border-kilab-border">
+                    <div class="text-3xl">${g.icon}</div>
+                    <div class="text-xs font-bold">${g.name}</div>
+                    <div class="text-xs text-amber-300 font-bold">${g.cost} 🪙</div>
+                    <div class="text-[10px] text-slate-400">Çantanda: ${owned} adet</div>
+                    <button onclick="buyGiftWithCoins('${g.id}')" class="w-full py-1.5 rounded-xl orange-btn text-xs font-bold text-white">Coin ile Al</button>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+            <h2 class="text-lg font-bold mb-3">KILAB Coin Paketleri (Yakında)</h2>
             <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
               ${COIN_PACKAGES.map(c => `
                 <div class="glass rounded-2xl p-4 text-center space-y-2 border border-kilab-border hover:border-orange-400 transition">
@@ -1861,6 +2011,16 @@
           <button onclick="closeModal()" class="w-full py-2.5 rounded-xl orange-btn text-xs font-bold text-white">Tamam</button>
         </div>
       `);
+    }
+    function buyGiftWithCoins(gid) {
+      const me = getCurrentUser(), g = GIFT_CATALOG.find(x => x.id === gid);
+      if (!me) { openAuthModal('login'); return; }
+      if (!g || g.dailyFree) return;
+      if ((me.coins || 0) < g.cost) { showToast('Yetersiz Coin! Bakiyen yetmiyor.', 'error'); return; }
+      me.coins -= g.cost;
+      me.giftInventory = me.giftInventory || {};
+      me.giftInventory[gid] = (me.giftInventory[gid] || 0) + 1;
+      saveState(); showToast(`${g.icon} ${g.name} çantana eklendi!`, 'gift'); renderApp();
     }
     function buyCoins(amt, tl) {
       const me = getCurrentUser(); if (!me) { openAuthModal('login'); return; }
@@ -1918,13 +2078,13 @@
       container.innerHTML = `
         <div class="space-y-5">
           <div class="glass rounded-3xl overflow-hidden">
-            <div class="h-28 bg-gradient-to-r from-[#c2410c] via-[#111115] to-[#1e293b]"></div>
+            <div class="h-32 bg-gradient-to-r from-[#c2410c] via-[#111115] to-[#1e293b] bg-cover bg-center" ${user.coverDataUrl ? `style="background-image:url('${user.coverDataUrl}')"` : ''}></div>
             <div class="px-5 sm:px-8 pb-6 -mt-10">
               <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
                 <div class="flex items-end gap-4">
                   <div class="ring-4 ring-kilab-bg rounded-full">${avatarHtml(user, 'w-20 h-20 text-2xl')}</div>
                   <div>
-                    <div class="flex items-center gap-2 flex-wrap"><h1 class="text-xl font-black">${escapeHtml(user.displayName)}</h1>${renderBadges(user)}</div>
+                    <div class="flex items-center gap-2 flex-wrap"><h1 class="text-xl font-black">${displayNameHtml(user)}</h1>${renderBadges(user)}</div>
                     <p class="text-xs text-slate-400">@${escapeHtml(user.username)}</p>
                     ${user.weeklyTitle && user.weeklyFrameExpiresAt && Date.now() < user.weeklyFrameExpiresAt ? `<div class="mt-1 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-[11px] font-black text-amber-300">🌟 ${escapeHtml(user.weeklyTitle)} • ${Math.max(1, Math.ceil((user.weeklyFrameExpiresAt - Date.now()) / 86400000))} gün</div>` : ''}
                     ${activeFrameObj && activeFrameObj.emblem && !(user.weeklyTitle && user.weeklyFrameExpiresAt && Date.now() < user.weeklyFrameExpiresAt) ? `<span class="inline-block mt-1 px-2.5 py-0.5 rounded-full bg-orange-500/15 border border-orange-400/30 text-[11px] font-bold text-orange-300">${escapeHtml(activeFrameObj.emblem)}</span>` : ''}
@@ -2006,7 +2166,7 @@
             <input id="uploadTitleInput" placeholder="Şarkı Adı *" class="bg-kilab-surface border border-kilab-border rounded-xl px-3 py-2 text-xs"/>
             <input id="uploadArtistInput" placeholder="Şarkıcı Adı *" class="bg-kilab-surface border border-kilab-border rounded-xl px-3 py-2 text-xs"/>
             <select id="uploadGenreSelect" class="bg-kilab-surface border border-kilab-border rounded-xl px-3 py-2 text-xs">
-              <option value="Pop">Tarz: Pop</option><option value="Rock">Tarz: Rock</option><option value="Arabesk">Tarz: Arabesk</option><option value="THM">Tarz: THM</option><option value="TSM">Tarz: TSM</option><option value="Rap">Tarz: Rap</option><option value="Yabancı">Tarz: Yabancı</option>
+              <option value="Karışık">Tarz Seçilmedi (Karışık)</option><option value="Pop">Tarz: Pop</option><option value="Rock">Tarz: Rock</option><option value="Arabesk">Tarz: Arabesk</option><option value="THM">Tarz: THM</option><option value="TSM">Tarz: TSM</option><option value="Rap">Tarz: Rap</option><option value="Yabancı">Tarz: Yabancı</option>
             </select>
             <select id="uploadLangSelect" class="bg-kilab-surface border border-kilab-border rounded-xl px-3 py-2 text-xs">
               <option value="Türkçe">Dil: Türkçe</option><option value="İngilizce">Dil: İngilizce</option><option value="Kürtçe">Dil: Kürtçe</option><option value="Arapça">Dil: Arapça</option><option value="Diğer">Dil: Diğer</option>
@@ -2053,18 +2213,58 @@
       saveState(); showToast('Şarkı kataloğa eklendi!', 'success'); switchTab('catalog');
     }
 
+    let msgBoxMode = 'inbox';
+    function acceptMsgRequest(fromUid) {
+      const me = getCurrentUser(); if (!me) return;
+      state.messages.forEach(m => { if (m.from === fromUid && m.to === me.id && m.requestStatus === 'pending') m.requestStatus = 'accepted'; });
+      state.activeChatUserId = fromUid; msgBoxMode = 'inbox';
+      saveState(); showToast('Mesaj isteği kabul edildi!', 'success'); renderApp();
+    }
+    function declineMsgRequest(fromUid) {
+      const me = getCurrentUser(); if (!me) return;
+      state.messages = state.messages.filter(m => !(m.from === fromUid && m.to === me.id && m.requestStatus === 'pending'));
+      saveState(); showToast('Mesaj isteği reddedildi.', 'info'); renderApp();
+    }
     function renderMessagesPage(container) {
       const me = getCurrentUser(); if (!me) { container.innerHTML = `<div class="glass p-8 rounded-2xl text-center">Mesajlar için giriş yap.</div>`; return; }
-      const contacts = state.users.filter(u => u.id !== me.id && !isBlocked(u.id));
-      const activeId = state.activeChatUserId || (contacts[0] && contacts[0].id);
+      const pendingSenders = [...new Set(state.messages.filter(m => m.to === me.id && m.requestStatus === 'pending' && !isBlocked(m.from)).map(m => m.from))];
+      const allOthers = state.users.filter(u => u.id !== me.id && !isBlocked(u.id));
+      const inboxContacts = allOthers.filter(u => {
+        if (isMutualFollow(me, u)) return true;
+        const hasAccepted = state.messages.some(m => ((m.from === me.id && m.to === u.id) || (m.from === u.id && m.to === me.id)) && m.requestStatus !== 'pending');
+        return hasAccepted || state.activeChatUserId === u.id;
+      }).sort((a, b) => {
+        const lastA = state.messages.filter(m => (m.from===me.id&&m.to===a.id)||(m.from===a.id&&m.to===me.id)).reduce((mx, m) => Math.max(mx, m.createdAt || 0), 0);
+        const lastB = state.messages.filter(m => (m.from===me.id&&m.to===b.id)||(m.from===b.id&&m.to===me.id)).reduce((mx, m) => Math.max(mx, m.createdAt || 0), 0);
+        return lastB - lastA;
+      });
+      const activeId = state.activeChatUserId && allOthers.some(u => u.id === state.activeChatUserId) ? state.activeChatUserId : (inboxContacts[0] && inboxContacts[0].id);
       const thread = activeId ? state.messages.filter(m => (m.from === me.id && m.to === activeId) || (m.from === activeId && m.to === me.id)) : [];
-      thread.forEach(m => { if (m.to === me.id) { m.read = true; m.status = 'read'; } }); saveState();
+      thread.forEach(m => { if (m.to === me.id && m.requestStatus !== 'pending') { m.read = true; m.status = 'read'; } }); saveState();
       const otherUser = activeId ? getUser(activeId) : null;
       const allowBlue = (!me.privacy || me.privacy.readReceipts !== false) && (!otherUser || !otherUser.privacy || otherUser.privacy.readReceipts !== false);
       container.innerHTML = `
         <div class="glass rounded-2xl overflow-hidden grid md:grid-cols-3 min-h-[440px]">
-          <div class="border-r border-kilab-border p-3 space-y-1 bg-kilab-surface/60">
-            ${contacts.length ? contacts.map(c => `<button onclick="state.activeChatUserId='${c.id}'; renderApp();" class="w-full flex items-center gap-2 p-2.5 rounded-xl text-left ${c.id===activeId?'bg-orange-500/20 border border-orange-500/30':''}">${avatarHtml(c,'w-8 h-8 text-xs')}<span class="text-xs font-bold">${escapeHtml(c.displayName)}</span></button>`).join('') : '<p class="text-xs text-slate-400 p-3">Henüz mesajlaşabileceğin üye yok.</p>'}
+          <div class="border-r border-kilab-border p-3 space-y-2 bg-kilab-surface/60">
+            <div class="flex gap-1.5">
+              <button onclick="msgBoxMode='inbox'; renderApp();" class="flex-1 py-1.5 rounded-lg text-[11px] font-bold ${msgBoxMode==='inbox'?'orange-btn text-white':'bg-kilab-card text-slate-300'}">Sohbetler (${inboxContacts.length})</button>
+              <button onclick="msgBoxMode='requests'; renderApp();" class="flex-1 py-1.5 rounded-lg text-[11px] font-bold ${msgBoxMode==='requests'?'orange-btn text-white':'bg-kilab-card text-slate-300'}">İstekler (${pendingSenders.length})</button>
+            </div>
+            ${msgBoxMode === 'requests' ? `
+              <div class="space-y-2">
+                ${pendingSenders.length ? pendingSenders.map(fid => {
+                  const fu = getUser(fid);
+                  return `<div class="bg-kilab-card p-2.5 rounded-xl border border-kilab-border space-y-2 text-xs">
+                    <button onclick="viewUserProfile('${fu.id}')" class="flex items-center gap-2 font-bold">${avatarHtml(fu,'w-7 h-7 text-[10px]')}<span>${displayNameHtml(fu)}</span></button>
+                    <div class="flex gap-1.5"><button onclick="acceptMsgRequest('${fu.id}')" class="flex-1 py-1 rounded bg-emerald-600 text-white font-bold">Kabul Et</button><button onclick="declineMsgRequest('${fu.id}')" class="flex-1 py-1 rounded bg-rose-600 text-white font-bold">Reddet</button></div>
+                  </div>`;
+                }).join('') : '<p class="text-xs text-slate-400 p-3">Bekleyen mesaj isteği yok.</p>'}
+              </div>
+            ` : `
+              <div class="space-y-1">
+                ${inboxContacts.length ? inboxContacts.map(c => `<button onclick="state.activeChatUserId='${c.id}'; renderApp();" class="w-full flex items-center gap-2 p-2.5 rounded-xl text-left ${c.id===activeId?'bg-orange-500/20 border border-orange-500/30':''}">${avatarHtml(c,'w-8 h-8 text-xs')}<span class="text-xs font-bold truncate">${displayNameHtml(c)}</span></button>`).join('') : '<p class="text-xs text-slate-400 p-3">Sohbet için karşılıklı takipleşmelisin. Karşılıklı takip dışındakilere mesaj isteği atabilirsin.</p>'}
+              </div>
+            `}
           </div>
           <div class="md:col-span-2 flex flex-col">
             ${otherUser ? `
@@ -2099,7 +2299,9 @@
         const inp = document.getElementById('dmIn');
         const t = inp ? inp.value.trim() : ''; if (!t || !activeId) return;
         const tu = getUser(activeId);
-        state.messages.push({ id: 'm'+Date.now()+Math.random().toString(36).slice(2,5), from: me.id, to: activeId, text: t, time: 'Şimdi', read: false, status: tu && tu.isOnline ? 'delivered' : 'sent', invitePerfId: null });
+        const mutualOrAccepted = isMutualFollow(me, tu) || state.messages.some(m => ((m.from===me.id&&m.to===activeId)||(m.from===activeId&&m.to===me.id)) && m.requestStatus === 'accepted');
+        state.messages.push({ id: 'm'+Date.now()+Math.random().toString(36).slice(2,5), from: me.id, to: activeId, text: t, time: 'Şimdi', createdAt: Date.now(), read: false, status: tu && tu.isOnline ? 'delivered' : 'sent', requestStatus: mutualOrAccepted ? 'accepted' : 'pending', invitePerfId: null });
+        if (!mutualOrAccepted) showToast('Karşılıklı takip olmadığı için mesaj isteği olarak gönderildi.', 'info');
         if (inp) inp.value = '';
         saveState(); renderApp();
         setTimeout(() => { const ni = document.getElementById('dmIn'); if (ni) ni.focus(); }, 20);
@@ -2260,8 +2462,13 @@
       openModal(`
         <div class="space-y-3">
           <div class="flex justify-between items-center"><h3 class="text-lg font-black">Profili Düzenle</h3><button onclick="closeModal()" class="p-1.5 rounded-full hover:bg-white/10"><i data-lucide="x" class="w-5 h-5"></i></button></div>
+          <div class="grid grid-cols-2 gap-2 text-xs">
+            <label class="cursor-pointer bg-kilab-surface border border-kilab-border rounded-xl p-2.5 text-center hover:border-orange-400">📷 Profil Fotoğrafı<input id="epAvatarFile" type="file" accept="image/*" class="hidden" onchange="handleProfileImgUpload(this, 'avatar')"/></label>
+            <label class="cursor-pointer bg-kilab-surface border border-kilab-border rounded-xl p-2.5 text-center hover:border-orange-400">🖼️ Kapak Fotoğrafı<input id="epCoverFile" type="file" accept="image/*" class="hidden" onchange="handleProfileImgUpload(this, 'cover')"/></label>
+          </div>
+          <div id="epImgStatus" class="text-[11px] text-emerald-400"></div>
           <div><label class="text-[11px] text-slate-400">İsim (Görünen Ad)</label><input id="epName" value="${escapeHtml(me.displayName)}" class="w-full bg-kilab-surface border border-kilab-border rounded-xl px-3 py-2 text-sm mt-0.5"/></div>
-          <div><label class="text-[11px] text-slate-400">Kullanıcı Adı (Nick Name)</label><input id="epUser" value="${escapeHtml(me.username)}" class="w-full bg-kilab-surface border border-kilab-border rounded-xl px-3 py-2 text-sm mt-0.5"/></div>
+          <div><label class="text-[11px] text-slate-400">Kullanıcı Adı (a-z, 0-9, ., _, - — Türkçe karakter & kilab yok)</label><input id="epUser" value="${escapeHtml(me.username)}" class="w-full bg-kilab-surface border border-kilab-border rounded-xl px-3 py-2 text-sm mt-0.5"/></div>
           <div><label class="text-[11px] text-slate-400">Biyografi</label><textarea id="epBio" rows="2" class="w-full bg-kilab-surface border border-kilab-border rounded-xl px-3 py-2 text-sm mt-0.5">${escapeHtml(me.bio)}</textarea></div>
           <div class="border-t border-kilab-border pt-2 space-y-2">
             <div class="text-xs font-bold text-orange-300">Şifre Değiştir (İsteğe Bağlı)</div>
@@ -2278,10 +2485,34 @@
       `);
       lucide.createIcons();
     }
+    let pendingAvatarDataUrl = null, pendingCoverDataUrl = null;
+    function handleProfileImgUpload(input, kind) {
+      const file = input.files && input.files[0]; if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        const img = new Image();
+        img.onload = () => {
+          const maxW = kind === 'cover' ? 900 : 320;
+          const scale = Math.min(1, maxW / img.width);
+          const c = document.createElement('canvas');
+          c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+          const url = c.toDataURL('image/jpeg', 0.8);
+          if (kind === 'avatar') pendingAvatarDataUrl = url; else pendingCoverDataUrl = url;
+          const st = document.getElementById('epImgStatus');
+          if (st) st.textContent = (kind === 'avatar' ? '✓ Profil fotoğrafı hazır' : '✓ Kapak fotoğrafı hazır');
+        };
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+    }
     async function saveEditedProfile() {
       const m = getCurrentUser(); if (!m) return;
       const displayName = document.getElementById('epName').value.trim() || m.displayName;
-      const username = document.getElementById('epUser').value.trim().toLowerCase().replace(/[^a-z0-9_]/g, '') || m.username;
+      const rawUn = document.getElementById('epUser').value.trim();
+      const vUn = validateClientUsername(rawUn, !!m.isOfficialAdminAccount);
+      if (!vUn.ok) { showToast(vUn.error, 'error'); return; }
+      const username = vUn.username;
       const bio = document.getElementById('epBio').value.trim();
       const activeFrame = document.getElementById('epFrame').value;
       const currentPassword = document.getElementById('epCurPass').value;
@@ -2292,7 +2523,7 @@
           const res = await fetch('/api/auth/update-profile', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ userId: m.id, displayName, username, bio, activeFrame, currentPassword, newPassword })
+            body: JSON.stringify({ userId: m.id, displayName, username, bio, activeFrame, avatarDataUrl: pendingAvatarDataUrl !== null ? pendingAvatarDataUrl : m.avatarDataUrl, coverDataUrl: pendingCoverDataUrl !== null ? pendingCoverDataUrl : m.coverDataUrl, currentPassword, newPassword })
           });
           const data = await res.json();
           if (!res.ok || !data.ok) { showToast((data && data.error) || 'Güncellenemedi!', 'error'); return; }

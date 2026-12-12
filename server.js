@@ -15,8 +15,70 @@ function hashPassword(pw) {
   return crypto.createHash('sha256').update(String(pw || '')).digest('hex');
 }
 
+function validateUsername(raw, allowKilab = false) {
+  const un = String(raw || '').trim().toLowerCase();
+  if (!un || un.length < 3) return { ok: false, error: 'Kullanıcı adı en az 3 karakter olmalıdır.' };
+  if (/[ığüşöçİĞÜŞÖÇ]/.test(String(raw || ''))) {
+    return { ok: false, error: 'Kullanıcı adında Türkçe karakter (ı, ö, ü, ğ, ş, ç) kullanılamaz!' };
+  }
+  if (!/^[a-z0-9._-]+$/.test(un)) {
+    return { ok: false, error: 'Kullanıcı adında sadece küçük harf, rakam, nokta (.), alt tire (_) ve orta tire (-) kullanılabilir.' };
+  }
+  if (!allowKilab && un.includes('kilab')) {
+    return { ok: false, error: '"kilab" kelimesi sadece resmi yetkililere özeldir, kullanıcı adında kullanılamaz!' };
+  }
+  return { ok: true, username: un };
+}
+
+function ensureOfficialKilabAccount(st) {
+  if (!st) return st;
+  st.users = st.users || [];
+  let official = st.users.find(u => (u.username || '').toLowerCase() === 'kilab');
+  if (!official) {
+    official = {
+      id: 'u_kilab_official',
+      uid: '1000000000',
+      username: 'kilab',
+      displayName: 'KILAB Resmi',
+      email: 'official@kilab.tl',
+      passwordHash: hashPassword(crypto.randomBytes(16).toString('hex')),
+      bio: 'KILAB Karaoke & Eğlence Resmi Platform Hesabı',
+      isOnline: true,
+      lastActiveAt: Date.now(),
+      verified: true,
+      isOfficialAdminAccount: true,
+      shinyName: true,
+      vipExpiresAt: Date.now() + 100 * 365 * 86400000,
+      vipPlan: 'unlimited',
+      coins: 999999,
+      dailyStarsUsed: 0,
+      dailyStarsDate: new Date().toISOString().slice(0, 10),
+      giftsReceived: 0,
+      receivedGifts: {},
+      giftInventory: {},
+      earnedFrames: ['official-admin', 'gold-voice'],
+      activeFrame: 'official-admin',
+      activeTitle: 'KILAB Resmi',
+      followers: [],
+      following: [],
+      blockedUsers: [],
+      favPerformances: [],
+      pinnedPerfId: null,
+      deviceId: 'OFFICIAL-KILAB',
+      privacy: { showProfileViews: true, showOnlineStatus: true, readReceipts: true },
+      frozenAt: null,
+      freezeExpiresAt: null,
+      bannedUntil: null
+    };
+    st.users.unshift(official);
+  }
+  return st;
+}
+
 function migrateUsers(st) {
-  if (!st || !Array.isArray(st.users)) return st;
+  if (!st) return st;
+  st = ensureOfficialKilabAccount(st);
+  if (!Array.isArray(st.users)) return st;
   st.users = st.users.map(u => {
     const copy = { ...u };
     if (copy.password && !copy.passwordHash) {
@@ -113,7 +175,7 @@ app.use((req, res, next) => {
   next();
 });
 
-app.use(express.json({ limit: '15mb' }));
+app.use(express.json({ limit: '25mb' }));
 app.use(express.static(__dirname, {
   setHeaders: (res, filePath) => {
     if (filePath.endsWith('.html')) {
@@ -127,7 +189,6 @@ app.get('/', (req, res) => {
   res.sendFile(path.join(__dirname, 'index.html'));
 });
 
-// Güvenli Kimlik Doğrulama (Şifreler asla tarayıcıya gönderilmez)
 app.post('/api/auth/register', (req, res) => {
   const { email, password, displayName, username, deviceId } = req.body || {};
   const cleanEmail = String(email || '').trim().toLowerCase();
@@ -136,31 +197,50 @@ app.post('/api/auth/register', (req, res) => {
     return res.status(400).json({ ok: false, error: 'Geçerli e-posta ve şifre zorunludur.' });
   }
   if (!sharedState) {
-    sharedState = { users: [], songs: [], performances: [], liveRooms: [], voiceRooms: [], messages: [], notifications: [], reports: [], profileViews: [], activities: [] };
+    sharedState = ensureOfficialKilabAccount({
+      users: [], songs: [], performances: [], liveRooms: [], voiceRooms: [],
+      messages: [], notifications: [], reports: [], profileViews: [], activities: []
+    });
+  } else {
+    sharedState = ensureOfficialKilabAccount(sharedState);
   }
   const users = sharedState.users || [];
   if (users.some(u => (u.email || '').toLowerCase() === cleanEmail)) {
     return res.status(409).json({ ok: false, error: 'Bu e-posta adresi zaten kayıtlı!' });
   }
-  const cleanUsername = (String(username || cleanEmail.split('@')[0]).trim().toLowerCase().replace(/[^a-z0-9_]/g, '')) || ('user' + Date.now().toString().slice(-4));
+
+  const rawUn = String(username || cleanEmail.split('@')[0]).trim();
+  const vUn = validateUsername(rawUn, false);
+  if (!vUn.ok) {
+    return res.status(400).json({ ok: false, error: vUn.error });
+  }
+  const cleanUsername = vUn.username;
   if (users.some(u => (u.username || '').toLowerCase() === cleanUsername)) {
     return res.status(409).json({ ok: false, error: 'Bu kullanıcı adı (@nick) zaten kullanılıyor!' });
   }
+
   const maxUid = users.reduce((mx, u) => Math.max(mx, Number(u.uid || 1000000000)), 1000000000);
+  const official = users.find(u => (u.username || '').toLowerCase() === 'kilab');
+  const newUserId = 'u' + Date.now();
   const newUser = {
-    id: 'u' + Date.now(),
+    id: newUserId,
     uid: String(maxUid + 1),
     username: cleanUsername,
-    displayName: String(displayName || cleanEmail.split('@')[0]).trim(),
+    displayName: String(displayName || cleanUsername).trim(),
     email: cleanEmail,
     passwordHash: hashPassword(cleanPass),
     bio: 'KILAB sahnesinde yeni ses',
+    avatarDataUrl: '',
+    coverDataUrl: '',
     isOnline: true,
     lastActiveAt: Date.now(),
     verified: false,
-    vipExpiresAt: Date.now() + 7 * 86400000,
+    isOfficialAdminAccount: false,
+    shinyName: false,
+    vipExpiresAt: Date.now() + 7 * 86400000, // Tek seferlik 7 günlük deneme VIP
     vipPlan: 'trial',
-    coins: 0,
+    trialVipUsed: true,
+    coins: 500, // Tek seferlik ücretsiz 500 Coin hediye
     dailyStarsUsed: 0,
     dailyStarsDate: new Date().toISOString().slice(0, 10),
     giftsReceived: 0,
@@ -170,7 +250,7 @@ app.post('/api/auth/register', (req, res) => {
     activeFrame: 'none',
     activeTitle: '',
     followers: [],
-    following: [],
+    following: official ? [official.id] : [],
     blockedUsers: [],
     favPerformances: [],
     pinnedPerfId: null,
@@ -180,6 +260,10 @@ app.post('/api/auth/register', (req, res) => {
     freezeExpiresAt: null,
     bannedUntil: null
   };
+  if (official) {
+    official.followers = official.followers || [];
+    if (!official.followers.includes(newUserId)) official.followers.push(newUserId);
+  }
   sharedState.users = [...users, newUser];
   persistSharedState(sharedState);
   broadcastState();
@@ -216,23 +300,26 @@ app.post('/api/auth/login', (req, res) => {
 });
 
 app.post('/api/auth/update-profile', (req, res) => {
-  const { userId, displayName, username, bio, activeFrame, currentPassword, newPassword } = req.body || {};
+  const { userId, displayName, username, bio, activeFrame, avatarDataUrl, coverDataUrl, currentPassword, newPassword } = req.body || {};
   if (!sharedState || !Array.isArray(sharedState.users)) {
     return res.status(404).json({ ok: false, error: 'Kullanıcı bulunamadı.' });
   }
   const u = sharedState.users.find(x => x.id === userId);
   if (!u) return res.status(404).json({ ok: false, error: 'Kullanıcı bulunamadı.' });
 
-  if (username) {
-    const cleanUn = String(username).trim().toLowerCase().replace(/[^a-z0-9_]/g, '');
-    if (cleanUn && sharedState.users.some(x => x.id !== u.id && (x.username || '').toLowerCase() === cleanUn)) {
+  if (username && username !== u.username) {
+    const vUn = validateUsername(username, !!u.isOfficialAdminAccount);
+    if (!vUn.ok) return res.status(400).json({ ok: false, error: vUn.error });
+    if (sharedState.users.some(x => x.id !== u.id && (x.username || '').toLowerCase() === vUn.username)) {
       return res.status(409).json({ ok: false, error: 'Bu kullanıcı adı (@nick) zaten alınmış!' });
     }
-    if (cleanUn) u.username = cleanUn;
+    u.username = vUn.username;
   }
   if (displayName && String(displayName).trim()) u.displayName = String(displayName).trim();
   if (typeof bio === 'string') u.bio = bio.trim();
   if (activeFrame) u.activeFrame = activeFrame;
+  if (typeof avatarDataUrl === 'string') u.avatarDataUrl = avatarDataUrl;
+  if (typeof coverDataUrl === 'string') u.coverDataUrl = coverDataUrl;
 
   if (newPassword && String(newPassword).trim()) {
     if (!currentPassword || u.passwordHash !== hashPassword(currentPassword)) {
@@ -245,14 +332,12 @@ app.post('/api/auth/update-profile', (req, res) => {
   res.json({ ok: true, user: sanitizeUserForPublic(u, u.id) });
 });
 
-// İstemci için filtrelenmiş güvenli API (Başkalarının e-postası, UID'si, şifresi ve DM'leri gönderilmez)
 app.get('/api/public-state', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const viewerId = req.query.viewerId ? String(req.query.viewerId) : null;
   res.json({ ok: true, state: sanitizeStateForClient(sharedState, viewerId) });
 });
 
-// Admin Paneli (klbadmnwork) senkron API'si (Şifre hashleri ve özel DM metinleri yine de gizlenir)
 app.get('/api/state', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.json({ ok: true, state: sanitizeStateForAdmin(sharedState) });
@@ -263,7 +348,6 @@ app.post('/api/state', (req, res) => {
     return res.status(400).json({ ok: false, error: 'Geçersiz veri' });
   }
   const incoming = req.body.state;
-  // Mevcut sunucu passwordHash, email, uid ve diğer kullanıcıların mesajlarını koru
   if (sharedState && Array.isArray(sharedState.users) && Array.isArray(incoming.users)) {
     const prevUsersMap = new Map(sharedState.users.map(u => [u.id, u]));
     incoming.users = incoming.users.map(u => {
@@ -303,7 +387,6 @@ function broadcastState() {
   });
 }
 
-// WebRTC & Canlı Oda Sinyal + Senkronizasyon Sunucusu
 const rooms = new Map();
 
 wss.on('connection', (ws) => {

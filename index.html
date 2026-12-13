@@ -355,6 +355,8 @@
       const keepTab = state.activeTab, keepView = state.viewingUserId, keepChat = state.activeChatUserId, keepSearch = state.searchQuery, keepDismiss = state.announcementDismissedText;
       const wasInLiveId = activeLiveRoomId;
       state = cleanExpired({ ...getDefaultState(), ...remote });
+      const delSongSet = new Set(state.deletedSongIds || []);
+      if (delSongSet.size) state.songs = (state.songs || []).filter(s => s && s.id && !delSongSet.has(s.id));
       state.currentUserId = (mySessionId && state.users.some(u => u.id === mySessionId)) ? mySessionId : null;
       if (wasInLiveId && !(state.liveRooms || []).some(r => r.id === wasInLiveId)) {
         activeLiveRoomId = null; WebRTCClient.leaveRoom(); AudioEngine.stopBackingTrack();
@@ -363,6 +365,11 @@
       state.activeTab = keepTab; state.viewingUserId = keepView; state.activeChatUserId = keepChat; state.searchQuery = keepSearch; state.announcementDismissedText = keepDismiss;
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
       if (typeof enforceRoomMuteState === 'function') enforceRoomMuteState();
+    }
+    function hasSitePerm(u, key) {
+      if (!u) return false;
+      if (u.isOfficialAdminAccount) return true;
+      return !!(u.sitePerms && u.sitePerms[key]);
     }
     function enforceRoomMuteState() {
       const me = getCurrentUser();
@@ -540,6 +547,14 @@
                   openModal('<div class="p-6 text-center space-y-3"><div class="text-3xl">🚫</div><h3 class="text-base font-black text-rose-400">Sohbet odasından engellendiniz</h3><p class="text-xs text-slate-300">Oda sahibi veya yönetici tarafından bu sohbet odasından engellendiniz.</p><button onclick="closeModal(); renderApp();" class="px-5 py-2 rounded-xl orange-btn text-xs font-bold text-white">Tamam</button></div>');
                 }
               }
+            } else if (msg.type === 'voice_ended' && msg.roomId) {
+              state.voiceRooms = (state.voiceRooms || []).filter(x => x.id !== msg.roomId);
+              if (activeVoiceRoomId === msg.roomId) {
+                activeVoiceRoomId = null; WebRTCClient.disableMic(); WebRTCClient.leaveRoom();
+                openModal('<div class="p-6 text-center space-y-3"><div class="text-3xl">📴</div><h3 class="text-base font-black text-orange-300">Sesli oda kapatıldı</h3><p class="text-xs text-slate-300">Bu sesli sohbet odası sonlandırıldı.</p><button onclick="closeModal(); renderApp();" class="px-5 py-2 rounded-xl orange-btn text-xs font-bold text-white">Tamam</button></div>');
+              } else if (state.activeTab === 'voicechat') {
+                safeRenderPreservingInputs();
+              }
             } else if (msg.type === 'live_ended' && msg.roomId) {
               state.liveRooms = (state.liveRooms || []).filter(x => x.id !== msg.roomId);
               if (activeLiveRoomId === msg.roomId) {
@@ -558,6 +573,16 @@
         };
       } catch (e) {}
       setInterval(syncFromServer, 5000);
+      window.addEventListener('pagehide', () => {
+        const me = getCurrentUser();
+        if (!me || !location.protocol.startsWith('http') || !navigator.sendBeacon) return;
+        if (activeLiveRoomId) {
+          navigator.sendBeacon('/api/live/leave', new Blob([JSON.stringify({ roomId: activeLiveRoomId, userId: me.id, skipLeaveMsg: true })], { type: 'application/json' }));
+        }
+        if (activeVoiceRoomId) {
+          navigator.sendBeacon('/api/voice/leave', new Blob([JSON.stringify({ roomId: activeVoiceRoomId, userId: me.id, skipLeaveMsg: true })], { type: 'application/json' }));
+        }
+      });
     }
     function pushNotification(toUserId, text, icon = '🔔', targetTab = 'notifications', perfId = null, commentId = null) {
       const me = getCurrentUser();
@@ -596,7 +621,7 @@
       ctx: null, micStream: null, micSource: null, micInputGain: null, micMonitorGain: null, webrtcDest: null,
       analyser: null, dryGain: null, wetGain: null, delayNode: null, delayFeedback: null,
       convolverNode: null, compressorNode: null, reverbGain: null, eqLowFilter: null, eqHighFilter: null,
-      monitorEnabled: false, noiseSuppressionEnabled: true, currentEffect: 'studio', reverbPct: 22, delayPct: 6,
+      monitorEnabled: false, noiseSuppressionEnabled: true, wiredHeadphoneMode: true, currentEffect: 'studio', reverbPct: 22, delayPct: 6,
       micVolume: 1.0, musicVolume: 0.7, synthTimer: null, audioEl: null, musicGain: null,
 
       ensureCtx() {
@@ -643,9 +668,8 @@
             } catch (e) {}
           }
           const ns = this.noiseSuppressionEnabled !== false;
-          const audioConstraints = forWebRTC
-            ? { echoCancellation: true, noiseSuppression: ns, autoGainControl: true, channelCount: 1 }
-            : { echoCancellation: false, noiseSuppression: ns, autoGainControl: true, channelCount: 1 };
+          const useEc = forWebRTC && !this.wiredHeadphoneMode;
+          const audioConstraints = { echoCancellation: useEc, noiseSuppression: ns, autoGainControl: true, channelCount: 1 };
           if (preferredMicId) audioConstraints.deviceId = { ideal: preferredMicId };
           try {
             this.micStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
@@ -807,9 +831,7 @@
             document.body.appendChild(el);
           }
           this.audioEl = el;
-          const isSameOrCors = url.startsWith('/') || url.startsWith('blob:') || url.startsWith('data:') || url.includes('supabase.co');
-          if (isSameOrCors) el.crossOrigin = 'anonymous';
-          else el.removeAttribute('crossorigin');
+          el.removeAttribute('crossorigin');
           el.muted = false;
           el.volume = Math.min(1, this.musicVolume);
           if (this.selectedOutId && typeof el.setSinkId === 'function') {
@@ -819,6 +841,7 @@
             try { if (startSec > 0 && isFinite(el.duration)) el.currentTime = Math.min(startSec, Math.max(0, el.duration - 0.5)); } catch (e) {}
             el.play().catch(() => {});
           };
+          el.onerror = () => { showToast('Altyapı ses dosyası yüklenemedi. Lütfen tekrar yükleyin.', 'error'); };
           if (el.src !== url && !el.src.endsWith(url)) {
             el.src = url;
             el.onloadedmetadata = seekAndPlay;
@@ -827,24 +850,15 @@
           } else {
             seekAndPlay();
           }
-
           return;
         }
-        this.musicGain = ctx.createGain(); this.musicGain.gain.value = this.musicVolume * 0.2; this.musicGain.connect(ctx.destination);
-        const base = song.baseFreq || 261.63, ratios = [1, 1.25, 1.5, 1.125, 1.333, 1.5, 1.875, 1];
-        let step = 0; const beatMs = Math.round((60 / (song.bpm || 100)) * 1000);
-        const playStep = () => {
-          if (!this.ctx || !this.musicGain) return;
-          const now = this.ctx.currentTime, osc = this.ctx.createOscillator(), g = this.ctx.createGain();
-          osc.type = step % 4 === 0 ? 'triangle' : 'sine'; osc.frequency.setValueAtTime(base * ratios[step % ratios.length], now);
-          g.gain.setValueAtTime(0.001, now); g.gain.exponentialRampToValueAtTime(0.32, now + 0.04); g.gain.exponentialRampToValueAtTime(0.001, now + (beatMs / 1000) * 0.9);
-          osc.connect(g); g.connect(this.musicGain); osc.start(now); osc.stop(now + beatMs / 1000); step++;
-        };
-        playStep(); this.synthTimer = setInterval(playStep, beatMs);
+        showToast('Bu şarkının MP3/WAV ses dosyası henüz yüklenmemiş!', 'info');
+        if (false) {
+        playStep(); this.synthTimer = setInterval(playStep, beatMs); }
       },
       stopBackingTrack() { if (this.synthTimer) { clearInterval(this.synthTimer); this.synthTimer = null; } if (this.audioEl) { this.audioEl.pause(); this.audioEl = null; } },
       getMicLevel() {
-        if (!this.analyser || !this.monitorEnabled) return 0;
+        if (!this.analyser || !this.micStream) return 0;
         const d = new Uint8Array(this.analyser.frequencyBinCount); this.analyser.getByteFrequencyData(d);
         let s = 0; for (let i = 0; i < d.length; i++) s += d[i]; return Math.min(100, Math.round((s / d.length) * 1.4));
       }
@@ -864,6 +878,7 @@
         if (!this.ws || this.ws.readyState !== 1) return;
         for (const [remoteId, pc] of Object.entries(this.peers)) {
           try {
+            if (pc.signalingState !== 'stable') continue;
             const offer = await pc.createOffer({ offerToReceiveAudio: true });
             await pc.setLocalDescription(offer);
             this.ws.send(JSON.stringify({ type: 'webrtc-offer', targetPeerId: remoteId, offer }));
@@ -884,11 +899,11 @@
           const track = stream.getAudioTracks()[0];
           Object.values(this.peers).forEach(pc => {
             const senders = pc.getSenders ? pc.getSenders() : [];
-            const audioSender = senders.find(s => s.track && s.track.kind === 'audio') || senders.find(s => !s.track);
+            const audioSender = senders.find(s => (s.track && s.track.kind === 'audio') || !s.track);
             if (audioSender && track) {
               audioSender.replaceTrack(track).catch(() => { try { pc.addTrack(track, stream); } catch (e) {} });
             } else if (track) {
-              pc.addTrack(track, stream);
+              try { pc.addTrack(track, stream); } catch (e) {}
             }
           });
           await this.renegotiateAll();
@@ -939,6 +954,9 @@
                 this.ws.send(JSON.stringify({ type: 'webrtc-offer', targetPeerId: msg.peerId, offer }));
               } else if (msg.type === 'webrtc-offer' && msg.fromPeerId) {
                 const pc = this.createPeer(msg.fromPeerId, false);
+                if (pc.signalingState !== 'stable') {
+                  try { await pc.setLocalDescription({ type: 'rollback' }); } catch (re) {}
+                }
                 await pc.setRemoteDescription(new RTCSessionDescription(msg.offer));
                 const answer = await pc.createAnswer();
                 await pc.setLocalDescription(answer);
@@ -1678,6 +1696,13 @@
           <div class="flex justify-between items-center"><h3 class="font-black text-base">🎧 Kablolu Kulaklık & Mikrofon Seç</h3><button onclick="closeModal()" class="p-1.5 rounded-full hover:bg-white/10"><i data-lucide="x" class="w-5 h-5"></i></button></div>
           <p class="text-[11px] text-slate-400">Gecikmesiz kayıt ve yayın için kablolu kulaklık / USB mikrofon seçin. Bluetooth kulaklıklar ses gecikmesine yol açabilir.</p>
           <div class="space-y-2 text-xs">
+            <label class="flex items-center justify-between bg-kilab-surface p-2.5 rounded-xl border border-emerald-500/30 cursor-pointer">
+              <div>
+                <div class="font-bold text-emerald-300">🎧 Kablolu Kulaklık Modu (0 Gecikme)</div>
+                <div class="text-[10px] text-slate-400">Yankı engelleyici gecikmesini kapatır, sesini anlık duymanı sağlar.</div>
+              </div>
+              <input id="devWiredChk" type="checkbox" ${AudioEngine.wiredHeadphoneMode ? 'checked' : ''} class="accent-emerald-500 w-4 h-4"/>
+            </label>
             <label class="block font-bold text-orange-300">🎤 Mikrofon Girişi</label>
             <select id="devMicSel" class="w-full bg-kilab-surface border border-kilab-border rounded-xl px-3 py-2">
               <option value="">Otomatik (Kablolu Öncelikli)</option>
@@ -1699,6 +1724,8 @@
       `);
       lucide.createIcons();
       document.getElementById('saveAudioDevBtn').onclick = async () => {
+        const wChk = document.getElementById('devWiredChk');
+        if (wChk) AudioEngine.wiredHeadphoneMode = !!wChk.checked;
         AudioEngine.selectedMicId = document.getElementById('devMicSel').value;
         const outEl = document.getElementById('devOutSel');
         if (outEl) AudioEngine.applyOutputDevice(outEl.value);
@@ -1789,7 +1816,7 @@
             ` : ''}
 
             <!-- Wide Smule-style Lyrics & Recording Timeline -->
-            <div class="bg-[#06070c] rounded-2xl p-4 sm:p-5 border border-slate-400/20 space-y-3">
+            <div class="bg-gradient-to-b from-[#0b0d17] via-[#07080f] to-[#05060a] rounded-2xl p-4 sm:p-5 border border-orange-500/25 shadow-[0_0_30px_rgba(249,115,22,0.08)] space-y-3">
               <div class="flex items-center justify-between text-xs font-mono">
                 <span class="text-[11px] text-slate-400 font-sans">🎧 Kulaklık Önerilir (Söze dokunarak o bölümden yeniden al)</span>
                 <span id="studioTimerDisplay" class="text-orange-400 font-bold">00:00 / ${String(Math.floor(dur/60)).padStart(2,'0')}:${String(dur%60).padStart(2,'0')}</span>
@@ -2015,7 +2042,12 @@
       const recBtn = document.getElementById('studioRecBtn'), pauseBtn = document.getElementById('studioPauseBtn'), saveBtn = document.getElementById('studioSaveBtn');
       if (!studioState.isRecording) {
         AudioEngine.ensureCtx();
-        await AudioEngine.ensureMicPipeline(false);
+        WebRTCClient.unlockAudio();
+        try {
+          await AudioEngine.ensureMicPipeline(false);
+        } catch (micErr) {
+          showToast('Mikrofon izni alınamadı — yalnızca altyapı çalınıyor.', 'info');
+        }
         studioState.isRecording = true; studioState.isPaused = false; studioState.hasStarted = true;
         studioState.elapsed = 0; studioState.vocalSegments = []; studioState.currentSegStart = 0; studioState.currentChunks = [];
         try {
@@ -2130,6 +2162,19 @@
     // =========================================================================
     // 4. LIVE STREAM (MIC QUEUE, AUTO-PROMOTE MIC 1, INVITE/APPROVE MIC 2, MODS)
     // =========================================================================
+    function formatElapsedLive(startedAt) {
+      if (!startedAt) return '00:00';
+      const sec = Math.max(0, Math.floor((Date.now() - Number(startedAt)) / 1000));
+      const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+      if (h > 0) return `${h}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+      return `${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+    }
+    setInterval(() => {
+      document.querySelectorAll('.live-elapsed-badge[data-started]').forEach(el => {
+        const st = Number(el.dataset.started);
+        if (st) el.textContent = '⏱️ ' + formatElapsedLive(st);
+      });
+    }, 1000);
     function renderLiveRoomsPage(container) {
       container.innerHTML = `
         <div class="space-y-5">
@@ -2148,14 +2193,24 @@
                 if (!r.isHidden) return true;
                 return me && (r.hostId === me.id || (r.invitedUserIds || []).includes(me.id) || me.isOfficialAdminAccount);
               });
-              return visibleLives.length ? visibleLives.map(r => `
-              <div class="glass rounded-2xl p-5 space-y-3">
-                <div class="flex justify-between items-center"><span class="px-2 py-0.5 rounded bg-orange-600 text-[10px] font-black text-white">CANLI • ${r.viewers} İZLEYİCİ</span><button onclick="openReportTargetModal('Canlı Yayın', '${r.id}')" class="text-[11px] text-slate-400 hover:text-rose-400">🚩 Şikayet Et</button></div>
+              return visibleLives.length ? visibleLives.map(r => {
+                const rSong = r.songId && r.songId !== 'none' ? getSong(r.songId) : null;
+                const elap = formatElapsedLive(r.startedAt);
+                return `
+              <div class="glass rounded-2xl p-5 space-y-3 border border-orange-500/20">
+                <div class="flex justify-between items-center gap-2">
+                  <div class="flex items-center gap-1.5">
+                    <span class="px-2 py-0.5 rounded bg-rose-600 text-[10px] font-black text-white">CANLI • ${(r.activeParticipants || []).length || r.viewers || 1} KİŞİ</span>
+                    <span class="live-elapsed-badge px-2 py-0.5 rounded bg-white/10 text-[10px] font-mono text-amber-300" data-started="${r.startedAt || ''}">⏱️ ${elap}</span>
+                  </div>
+                  <button onclick="openReportTargetModal('Canlı Yayın', '${r.id}')" class="text-[11px] text-slate-400 hover:text-rose-400">🚩 Şikayet Et</button>
+                </div>
                 <h3 class="font-bold text-base">${escapeHtml(r.title)}</h3>
-                <div class="text-xs text-slate-400">Mik 1: ${r.mic1UserId ? escapeHtml(getUser(r.mic1UserId).displayName) : 'Boş'} • Mik 2: ${r.mic2UserId ? escapeHtml(getUser(r.mic2UserId).displayName) : 'Boş'} • Sıra: ${r.micQueue.length} kişi</div>
-                <button onclick="openLiveRoom('${r.id}')" class="w-full py-2.5 rounded-xl silver-btn text-xs">Yayına Gir</button>
-              </div>
-            `).join('') : '<div class="col-span-full glass rounded-2xl p-6 text-center text-xs text-slate-400">Henüz aktif canlı yayın yok.</div>'; })()}
+                <div class="text-xs text-orange-300 font-semibold truncate">🎵 ${rSong ? `${escapeHtml(rSong.title)} — ${escapeHtml(rSong.artist || '')}` : 'Serbest Sohbet / Şarkı Seçilmedi'}</div>
+                <div class="text-xs text-slate-400">Mik 1: ${r.mic1UserId ? escapeHtml(getUser(r.mic1UserId).displayName) : 'Boş'} • Mik 2: ${r.mic2UserId ? escapeHtml(getUser(r.mic2UserId).displayName) : 'Boş'} • Sıra: ${(r.micQueue || []).length} kişi</div>
+                <button onclick="openLiveRoom('${r.id}')" class="w-full py-2.5 rounded-xl orange-btn text-xs font-bold text-white">Yayına Gir</button>
+              </div>`;
+              }).join('') : '<div class="col-span-full glass rounded-2xl p-6 text-center text-xs text-slate-400">Henüz aktif canlı yayın yok.</div>'; })()}
           </div>
         </div>
       `;
@@ -2165,7 +2220,7 @@
         if (existing) { showToast('Zaten aktif bir canlı yayının var, yayınına yönlendiriliyorsun.', 'info'); openLiveRoom(existing.id); return; }
         if (!isUserVip(me)) { showToast('Canlı yayın açmak için VIP üyelik gereklidir.', 'error'); switchTab('shop'); return; }
         const maxRoomUid = [...state.liveRooms, ...state.voiceRooms].reduce((mx, x) => Math.max(mx, Number(x.roomUid || 2000000000)), 2000000000);
-        const r = { id: 'r' + Date.now(), roomUid: String(maxRoomUid + 1), title: `${me.displayName} Canlı Sahne`, hostId: me.id, mic1UserId: me.id, mic2UserId: null, micQueue: [], mic2PendingRequests: [], moderators: [], bannedUsers: [], mutedUsers: [], songId: (state.songs[0] && state.songs[0].id) || 'none', viewers: 1, isPlaying: false, currentTime: 0, mic1LocalVolForMic2: 100, mic2LocalVolForMic1: 100, effect: 'pine', messages: [] };
+        const r = { id: 'r' + Date.now(), startedAt: Date.now(), roomUid: String(maxRoomUid + 1), title: `${me.displayName} Canlı Sahne`, hostId: me.id, mic1UserId: me.id, mic2UserId: null, micQueue: [], mic2PendingRequests: [], moderators: [], bannedUsers: [], mutedUsers: [], songId: (state.songs[0] && state.songs[0].id) || 'none', viewers: 1, isPlaying: false, currentTime: 0, mic1LocalVolForMic2: 100, mic2LocalVolForMic1: 100, effect: 'pine', messages: [] };
         state.liveRooms.unshift(r); saveState(); openLiveRoom(r.id);
       };
     }
@@ -2452,6 +2507,7 @@
               <div class="min-w-0">
                 <div class="flex items-center gap-1.5">
                   <span class="px-1.5 py-0.5 rounded bg-rose-600 text-[9px] font-black tracking-wider flex items-center gap-1 shrink-0"><span class="w-1.5 h-1.5 rounded-full bg-white animate-ping"></span>CANLI</span>
+                  <span class="live-elapsed-badge px-1.5 py-0.5 rounded bg-white/10 text-[9px] font-mono text-amber-300 shrink-0" data-started="${r.startedAt || ''}">⏱️ ${formatElapsedLive(r.startedAt)}</span>
                   <h2 class="text-xs sm:text-sm font-black truncate">${escapeHtml(r.title)}</h2>
                 </div>
                 <div class="text-[10px] text-slate-300 truncate">@${escapeHtml(getUser(r.hostId).username)}</div>
@@ -2968,6 +3024,9 @@
           r.messages = r.messages || [];
           r.messages.push({ id: 'll_' + Date.now(), userId: me.id, isSystemEvent: true, text: `@${me.username} canlı yayından ayrıldı.`, time: 'Şimdi', createdAt: Date.now() });
         }
+        if (!r.activeParticipants.length && !r.mic1UserId && !r.mic2UserId) {
+          state.liveRooms = state.liveRooms.filter(x => x.id !== r.id);
+        }
         if (location.protocol.startsWith('http')) {
           fetch('/api/live/leave', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ roomId: r.id, userId: me.id, skipLeaveMsg }), keepalive: true }).catch(() => saveState());
         } else saveState();
@@ -3037,7 +3096,7 @@
         openModal('<div class="p-6 text-center space-y-3"><div class="text-3xl">🚫</div><h3 class="text-base font-black text-rose-400">Sohbet odasından engellendiniz</h3><p class="text-xs text-slate-300">Bu sohbet odasına girişiniz engellenmiştir.</p><button onclick="closeModal();" class="px-5 py-2 rounded-xl orange-btn text-xs font-bold text-white">Tamam</button></div>');
         return;
       }
-      const isModOrInvited = v.ownerId === me.id || (v.moderators || []).includes(me.id) || (v.invitedUserIds || []).includes(me.id) || me.isOfficialAdminAccount;
+      const isModOrInvited = v.ownerId === me.id || (v.moderators || []).includes(me.id) || (v.invitedUserIds || []).includes(me.id) || me.isOfficialAdminAccount || hasSitePerm(me, 'canLockRooms');
       if ((v.isLocked || v.isHidden) && !isModOrInvited) {
         showToast('Bu sesli oda kilitli veya gizli! Sadece mesajla davet edilenler katılabilir.', 'error');
         return;
@@ -3078,7 +3137,7 @@
     function toggleVoiceHostMute(vid, uid) {
       const v = state.voiceRooms.find(x => x.id === vid), me = getCurrentUser();
       if (!v || !me || !uid) return;
-      if (v.ownerId !== me.id && !(v.moderators || []).includes(me.id)) return;
+      if (v.ownerId !== me.id && !(v.moderators || []).includes(me.id) && !hasSitePerm(me, 'canMuteInRooms')) return;
       const targetU = getUser(uid);
       if (targetU && (targetU.isOfficialAdminAccount || targetU.verified === 'black')) {
         showToast('Resmi Admin hesabı susturulamaz!', 'error');
@@ -3106,6 +3165,9 @@
         if (!skipLeaveMsg) {
           v.messages = v.messages || [];
           v.messages.push({ id: 'vl_' + Date.now(), userId: me.id, isSystemEvent: true, text: `@${me.username} sesli sohbet odasından ayrıldı.`, time: 'Şimdi', createdAt: Date.now() });
+        }
+        if (!v.activeParticipants.length && !(v.seats || []).some(Boolean)) {
+          state.voiceRooms = state.voiceRooms.filter(x => x.id !== v.id);
         }
         if (location.protocol.startsWith('http')) {
           fetch('/api/voice/leave', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ roomId: v.id, userId: me.id, skipLeaveMsg }), keepalive: true }).catch(() => saveState());
@@ -3526,6 +3588,20 @@
       me.coins -= g.cost;
       me.giftInventory = me.giftInventory || {};
       me.giftInventory[gid] = (me.giftInventory[gid] || 0) + 1;
+      state.transactions = state.transactions || [];
+      state.transactions.unshift({
+        id: 'tx_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
+        type: 'gift_buy',
+        userId: me.id,
+        targetUserId: null,
+        itemName: g.name,
+        itemIcon: g.icon,
+        qty: 1,
+        coinsAmount: g.cost,
+        detail: 'Hediye Çantasına Satın Alındı',
+        time: new Date().toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul' }),
+        createdAt: Date.now()
+      });
       saveState(); showToast(`${g.icon} ${g.name} çantana eklendi!`, 'gift'); renderApp();
     }
     function buyCoins(amt, tl) {
@@ -4162,12 +4238,28 @@
         me.dailyStarsUsed = (me.dailyStarsUsed || 0) + 1;
       } else {
         me.giftInventory = me.giftInventory || {};
+        let usedBag = false;
         if ((me.giftInventory[gid] || 0) > 0) {
           me.giftInventory[gid] -= 1;
+          usedBag = true;
         } else {
           if (me.coins < g.cost) { showToast('Yetersiz Coin! Mağazadan yükleyebilirsin.', 'error'); return; }
           me.coins -= g.cost;
         }
+        state.transactions = state.transactions || [];
+        state.transactions.unshift({
+          id: 'tx_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
+          type: 'gift_send',
+          userId: me.id,
+          targetUserId: t.id,
+          itemName: g.name,
+          itemIcon: g.icon,
+          qty: 1,
+          coinsAmount: usedBag ? 0 : g.cost,
+          detail: usedBag ? 'Hediye Çantasından Gönderildi' : 'Coin Harcanarak Gönderildi',
+          time: new Date().toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul' }),
+          createdAt: Date.now()
+        });
       }
       t.giftsReceived = (t.giftsReceived || 0) + 1;
       pushNotification(t.id, `${me.displayName} sana ${g.icon} ${g.name} hediye gönderdi!`, g.icon || '🎁', pid ? 'feed' : 'profile', pid || null);
@@ -4659,7 +4751,7 @@
       const card = document.getElementById('modalCard');
       if (fullscreen) {
         root.className = 'fixed inset-0 z-50 bg-black/90 backdrop-blur-sm flex items-center justify-center p-0 sm:p-4 overflow-hidden';
-        card.className = 'w-full h-[100dvh] sm:h-[92vh] sm:max-w-xl sm:rounded-3xl rounded-none overflow-hidden p-0 flex flex-col relative border-0 sm:border sm:border-slate-400/25 shadow-2xl bg-[#070b18]';
+        card.className = 'w-full h-[100dvh] sm:h-[90vh] sm:max-w-2xl md:max-w-3xl sm:rounded-3xl rounded-none overflow-hidden p-0 flex flex-col relative border-0 sm:border sm:border-slate-400/25 shadow-2xl bg-[#070b18]';
       } else {
         root.className = 'fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-y-auto';
         card.className = 'glass rounded-2xl w-full max-w-2xl max-h-[92vh] overflow-y-auto scrollbar-thin p-5 sm:p-6 relative border border-slate-400/20 shadow-2xl';
@@ -4690,6 +4782,7 @@
     document.getElementById('mobileMenuBtn').onclick = () => document.getElementById('mobileDrawer').classList.remove('hidden');
     document.getElementById('closeMobileDrawer').onclick = () => document.getElementById('mobileDrawer').classList.add('hidden');
 
+    document.addEventListener('pointerdown', () => { if (activeLiveRoomId || activeVoiceRoomId) WebRTCClient.unlockAudio(); }, { passive: true });
     window.onload = () => { renderApp(); lucide.createIcons(); initGlobalSync(); };
   </script>
 </body>

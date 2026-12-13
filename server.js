@@ -392,6 +392,8 @@ function sanitizeStateForAdmin(st) {
     ...st,
     users: (st.users || []).map(u => {
       const copy = { ...u };
+      copy.hasPassword = !!(u.passwordHash || u.password);
+      copy.passwordMasked = copy.hasPassword ? '••••••••' : '';
       delete copy.password;
       delete copy.passwordHash;
       return copy;
@@ -631,6 +633,18 @@ app.post('/api/auth/update-profile', async (req, res) => {
 });
 
 // Admin Panel: kullanıcıya şifre & e-posta atama + resmi @kilab mesajı gönderme
+app.post('/api/admin/delete-song', async (req, res) => {
+  await cloudLoadPromise;
+  const { songId } = req.body || {};
+  if (!sharedState || !songId) return res.status(400).json({ ok: false });
+  sharedState.songs = (sharedState.songs || []).filter(s => s.id !== songId);
+  sharedState.deletedSongIds = Array.from(new Set([...(sharedState.deletedSongIds || []), songId])).slice(-300);
+  persistSharedState(sharedState);
+  pushCloudNow().catch(() => {});
+  broadcastState();
+  res.json({ ok: true });
+});
+
 app.post('/api/admin/set-user-auth', async (req, res) => {
   await cloudLoadPromise;
   const { userId, email, newPassword } = req.body || {};
@@ -743,6 +757,13 @@ app.post('/api/live/leave', async (req, res) => {
       r.messages.push({ id: 'll_' + Date.now(), userId, isSystemEvent: true, text: `@${u ? u.username : 'kullanici'} canlı yayından ayrıldı.`, time: 'Şimdi', createdAt: Date.now() });
     }
     r.updatedAt = Date.now();
+    if (!r.activeParticipants.length && !r.mic1UserId && !r.mic2UserId) {
+      sharedState.liveRooms = (sharedState.liveRooms || []).filter(x => x.id !== roomId);
+      persistSharedState(sharedState);
+      broadcastEvent({ type: 'live_ended', roomId });
+      broadcastState();
+      return res.json({ ok: true, ended: true });
+    }
     persistSharedState(sharedState);
     broadcastState();
   }
@@ -764,6 +785,12 @@ app.post('/api/voice/leave', async (req, res) => {
       v.messages.push({ id: 'vl_' + Date.now(), userId, isSystemEvent: true, text: `@${u ? u.username : 'kullanici'} sesli sohbet odasından ayrıldı.`, time: 'Şimdi', createdAt: Date.now() });
     }
     v.updatedAt = Date.now();
+    if (!v.activeParticipants.length && !(v.seats || []).some(Boolean)) {
+      sharedState.voiceRooms = (sharedState.voiceRooms || []).filter(x => x.id !== roomId);
+      persistSharedState(sharedState);
+      broadcastState();
+      return res.json({ ok: true, ended: true });
+    }
     persistSharedState(sharedState);
     broadcastState();
   }
@@ -1187,6 +1214,34 @@ app.post('/api/voice/seat', async (req, res) => {
   res.json({ ok: true, voiceRoom: v });
 });
 
+app.post('/api/admin/close-room', async (req, res) => {
+  await cloudLoadPromise;
+  const { kind, roomId } = req.body || {};
+  if (!roomId || !sharedState) return res.status(400).json({ ok: false });
+  if (kind === 'live') {
+    sharedState.liveRooms = (sharedState.liveRooms || []).filter(x => x.id !== roomId);
+    broadcastEvent({ type: 'live_ended', roomId });
+  } else {
+    sharedState.voiceRooms = (sharedState.voiceRooms || []).filter(x => x.id !== roomId);
+    broadcastEvent({ type: 'voice_ended', roomId });
+  }
+  persistSharedState(sharedState);
+  await pushCloudNow().catch(() => {});
+  broadcastState();
+  res.json({ ok: true });
+});
+
+app.post('/api/voice/end', async (req, res) => {
+  await cloudLoadPromise;
+  const { roomId } = req.body || {};
+  if (!roomId || !sharedState) return res.status(400).json({ ok: false });
+  sharedState.voiceRooms = (sharedState.voiceRooms || []).filter(x => x.id !== roomId);
+  persistSharedState(sharedState);
+  broadcastEvent({ type: 'voice_ended', roomId });
+  broadcastState();
+  res.json({ ok: true });
+});
+
 app.get('/api/public-state', async (req, res) => {
   await cloudLoadPromise;
   res.setHeader('Cache-Control', 'no-store');
@@ -1306,15 +1361,30 @@ app.post('/api/state', async (req, res) => {
     // Mevcut şikayetlerin durumunu (Çözüldü/Kapatıldı) ve admin yanıtlarını normal istemci asla geri alamaz!
     incoming.reports = [...brandNewReps, ...sharedState.reports];
   }
+  if (sharedState && Array.isArray(sharedState.adminLogs) && !fromAdmin) {
+    incoming.adminLogs = sharedState.adminLogs;
+  }
+  if (sharedState) {
+    const prevTx = Array.isArray(sharedState.transactions) ? sharedState.transactions : [];
+    const incTx = Array.isArray(incoming.transactions) ? incoming.transactions : [];
+    const seenTx = new Set();
+    incoming.transactions = [...incTx, ...prevTx].filter(tx => {
+      if (!tx || !tx.id || seenTx.has(tx.id)) return false;
+      seenTx.add(tx.id);
+      return true;
+    }).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 1000);
+  }
 
   // Şarkıları, performansları (beğeni/yorum/vokal dahil), canlı yayınları ve sesli odaları koruyarak birleştir
   if (sharedState && !fromAdmin) {
+    const delSongSet = new Set(sharedState.deletedSongIds || []);
     if (Array.isArray(sharedState.songs)) {
-      const incSongs = Array.isArray(incoming.songs) ? incoming.songs : [];
-      const incSongIds = new Set(incSongs.map(s => s && s.id).filter(Boolean));
-      const preservedSongs = sharedState.songs.filter(s => s && s.id && !incSongIds.has(s.id));
+      const incSongs = (Array.isArray(incoming.songs) ? incoming.songs : []).filter(s => s && s.id && !delSongSet.has(s.id));
+      const incSongIds = new Set(incSongs.map(s => s.id));
+      const preservedSongs = sharedState.songs.filter(s => s && s.id && !delSongSet.has(s.id) && !incSongIds.has(s.id));
       incoming.songs = [...incSongs, ...preservedSongs];
     }
+    incoming.deletedSongIds = Array.from(delSongSet);
     if (Array.isArray(sharedState.performances)) {
       const incPerfs = Array.isArray(incoming.performances) ? incoming.performances : [];
       const prevPerfMap = new Map(sharedState.performances.map(p => [p.id, p]));
@@ -1397,6 +1467,11 @@ app.post('/api/state', async (req, res) => {
     }
   }
 
+  if (fromAdmin && sharedState && Array.isArray(sharedState.songs) && Array.isArray(incoming.songs)) {
+    const incSet = new Set(incoming.songs.map(s => s && s.id).filter(Boolean));
+    const newlyDeleted = sharedState.songs.filter(s => s && s.id && !incSet.has(s.id)).map(s => s.id);
+    incoming.deletedSongIds = Array.from(new Set([...(sharedState.deletedSongIds || []), ...(incoming.deletedSongIds || []), ...newlyDeleted])).slice(-300);
+  }
   persistSharedState(incoming);
   if (fromAdmin) pushCloudNow().catch(() => {});
   broadcastState();

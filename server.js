@@ -707,13 +707,16 @@ app.post('/api/admin/send-official-message', async (req, res) => {
 // Anlık Mesaj & Sohbet (kayıp/gecikme olmadan atomik + WebSocket yayını)
 app.post('/api/chat/live', async (req, res) => {
   await cloudLoadPromise;
-  const { roomId, userId, text } = req.body || {};
+  const { roomId, userId, text, id } = req.body || {};
   if (!sharedState || !roomId || !userId || !text) return res.status(400).json({ ok: false });
   const r = (sharedState.liveRooms || []).find(x => x.id === roomId);
   if (!r) return res.status(404).json({ ok: false, error: 'Yayın sona erdi.' });
   if ((r.mutedUsers || []).includes(userId)) return res.status(403).json({ ok: false, error: 'Susturuldun!' });
   r.messages = r.messages || [];
-  const msgObj = { id: 'lc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), userId, text: String(text), time: 'Şimdi', createdAt: Date.now() };
+  const msgId = id ? String(id) : ('lc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
+  const existing = r.messages.find(m => m.id === msgId);
+  if (existing) return res.json({ ok: true, message: existing });
+  const msgObj = { id: msgId, userId, text: String(text), time: 'Şimdi', createdAt: Date.now() };
   r.messages.push(msgObj);
   if (r.messages.length > 150) r.messages = r.messages.slice(-150);
   persistSharedState(sharedState);
@@ -723,13 +726,16 @@ app.post('/api/chat/live', async (req, res) => {
 
 app.post('/api/chat/voice', async (req, res) => {
   await cloudLoadPromise;
-  const { roomId, userId, text } = req.body || {};
+  const { roomId, userId, text, id } = req.body || {};
   if (!sharedState || !roomId || !userId || !text) return res.status(400).json({ ok: false });
   const v = (sharedState.voiceRooms || []).find(x => x.id === roomId);
   if (!v) return res.status(404).json({ ok: false, error: 'Oda bulunamadı.' });
   if ((v.mutedUsers || []).includes(userId)) return res.status(403).json({ ok: false, error: 'Susturuldun!' });
   v.messages = v.messages || [];
-  const msgObj = { id: 'vc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), userId, text: String(text), time: 'Şimdi', createdAt: Date.now() };
+  const msgId = id ? String(id) : ('vc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
+  const existing = v.messages.find(m => m.id === msgId);
+  if (existing) return res.json({ ok: true, message: existing });
+  const msgObj = { id: msgId, userId, text: String(text), time: 'Şimdi', createdAt: Date.now() };
   v.messages.push(msgObj);
   if (v.messages.length > 150) v.messages = v.messages.slice(-150);
   persistSharedState(sharedState);
@@ -829,6 +835,10 @@ app.post('/api/profile/view', async (req, res) => {
   await cloudLoadPromise;
   const { targetId, viewerId } = req.body || {};
   if (!sharedState || !targetId || !viewerId || targetId === viewerId) return res.json({ ok: true });
+  const viewerU = (sharedState.users || []).find(u => u.id === viewerId);
+  if (viewerU && Array.isArray(viewerU.siteInAppPerms) && viewerU.siteInAppPerms.includes('canStealthProfileView')) {
+    return res.json({ ok: true, stealth: true });
+  }
   sharedState.profileViews = sharedState.profileViews || [];
   const nowMs = Date.now();
   const viewObj = {
@@ -1268,8 +1278,14 @@ app.post('/api/admin/close-room', async (req, res) => {
 
 app.post('/api/voice/end', async (req, res) => {
   await cloudLoadPromise;
-  const { roomId } = req.body || {};
+  const { roomId, userId } = req.body || {};
   if (!roomId || !sharedState) return res.status(400).json({ ok: false });
+  const v = (sharedState.voiceRooms || []).find(x => x.id === roomId);
+  const actor = userId ? (sharedState.users || []).find(u => u.id === userId) : null;
+  const isAdmin = actor && (actor.isOfficialAdminAccount || (actor.siteInAppPerms || []).includes('canCloseVoice'));
+  if (v && userId && v.ownerId !== userId && !isAdmin) {
+    return res.status(403).json({ ok: false, error: 'Yalnızca oda sahibi odayı kapatabilir.' });
+  }
   sharedState.voiceRooms = (sharedState.voiceRooms || []).filter(x => x.id !== roomId);
   persistSharedState(sharedState);
   broadcastEvent({ type: 'voice_ended', roomId });

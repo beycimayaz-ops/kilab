@@ -187,6 +187,8 @@ function loadSharedState() {
 }
 
 let sharedState = loadSharedState();
+let lastSupabaseRead = { ok: null, status: null, error: '', at: null };
+let lastSupabaseWrite = { ok: null, status: null, error: '', at: null };
 
 function supabaseHeaders(extra = {}) {
   const h = { 'apikey': SUPABASE_KEY, ...extra };
@@ -205,6 +207,7 @@ async function loadFromCloudIfConfigured() {
       if (r.ok) {
         const rows = await r.json();
         const record = rows && rows[0] && rows[0].data;
+        lastSupabaseRead = { ok: true, status: r.status, error: '', at: new Date().toISOString() };
         if (record && Array.isArray(record.users)) {
           sharedState = migrateUsers(record);
           try { fs.writeFileSync(DB_FILE, JSON.stringify(sharedState), 'utf8'); } catch (e) {}
@@ -213,6 +216,7 @@ async function loadFromCloudIfConfigured() {
         }
       } else {
         const errTxt = await r.text().catch(() => '');
+        lastSupabaseRead = { ok: false, status: r.status, error: errTxt.slice(0, 200), at: new Date().toISOString() };
         console.warn('Supabase yükleme HTTP hatası:', r.status, errTxt.slice(0, 200));
       }
     } catch (e) { console.warn('Supabase yükleme hatası:', e.message); }
@@ -306,11 +310,17 @@ async function pushCloudNow() {
         }),
         body: JSON.stringify({ id: 'main', data: sharedState, updated_at: new Date().toISOString() })
       });
-      if (!r.ok) {
+      if (r.ok) {
+        lastSupabaseWrite = { ok: true, status: r.status, error: '', at: new Date().toISOString() };
+      } else {
         const errTxt = await r.text().catch(() => '');
+        lastSupabaseWrite = { ok: false, status: r.status, error: errTxt.slice(0, 200), at: new Date().toISOString() };
         console.warn('Supabase kayıt uyarısı:', r.status, errTxt.slice(0, 200));
       }
-    } catch (e) { console.warn('Supabase kayıt hatası:', e.message); }
+    } catch (e) {
+      lastSupabaseWrite = { ok: false, status: 0, error: e.message, at: new Date().toISOString() };
+      console.warn('Supabase kayıt hatası:', e.message);
+    }
   }
   if (!CLOUD_DB_URL || !sharedState) return;
   try {
@@ -420,7 +430,7 @@ app.use((req, res, next) => {
   next();
 });
 
-app.use(express.json({ limit: '25mb' }));
+app.use(express.json({ limit: '35mb' }));
 app.use(express.static(__dirname, {
   setHeaders: (res, filePath) => {
     if (filePath.endsWith('.html')) {
@@ -439,7 +449,10 @@ app.get('/api/health', async (req, res) => {
   res.json({
     ok: true,
     supabaseConfigured: !!(SUPABASE_URL && SUPABASE_KEY),
-    usersCount: (sharedState && Array.isArray(sharedState.users)) ? sharedState.users.length : 0
+    usersCount: (sharedState && Array.isArray(sharedState.users)) ? sharedState.users.length : 0,
+    reportsCount: (sharedState && Array.isArray(sharedState.reports)) ? sharedState.reports.length : 0,
+    lastSupabaseRead,
+    lastSupabaseWrite
   });
 });
 
@@ -1052,22 +1065,27 @@ app.get('/api/ice-servers', (req, res) => {
   res.json({ ok: true, iceServers: servers });
 });
 
-app.post('/api/audio/upload', rateLimit(15, 60000), async (req, res) => {
+app.post('/api/audio/upload', rateLimit(20, 60000), async (req, res) => {
   try {
     const { dataUrl, fileName } = req.body || {};
-    const m = String(dataUrl || '').match(/^data:audio\/([a-zA-Z0-9.+-]+);base64,(.+)$/);
-    if (!m) return res.status(400).json({ ok: false, error: 'Geçersiz ses dosyası.' });
-    const mimeSub = m[1] || 'mpeg';
-    const ext = mimeSub.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) || 'mp3';
+    const m = String(dataUrl || '').match(/^data:([a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+_-]+)(?:;[^,]*)?;base64,(.+)$/);
+    if (!m) return res.status(400).json({ ok: false, error: 'Geçersiz ses dosyası formatı.' });
+    const fullMime = (m[1] || 'audio/mpeg').toLowerCase();
+    const mimeSub = fullMime.split('/')[1] || 'mpeg';
+    const fnExt = String(fileName || '').split('.').pop().toLowerCase().replace(/[^a-z0-9]/g, '');
+    const extMap = { mpeg: 'mp3', mp3: 'mp3', mp4: 'm4a', 'x-m4a': 'm4a', m4a: 'm4a', aac: 'aac', wav: 'wav', 'x-wav': 'wav', ogg: 'ogg', webm: 'webm', flac: 'flac', quicktime: 'm4a' };
+    const ext = (['mp3','m4a','aac','wav','ogg','webm','flac','opus','mp4'].includes(fnExt) ? fnExt : (extMap[mimeSub] || mimeSub.replace(/[^a-z0-9]/g, '').slice(0, 8) || 'mp3'));
+    const contentTypeMap = { mp3: 'audio/mpeg', m4a: 'audio/mp4', mp4: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', webm: 'audio/webm', flac: 'audio/flac', opus: 'audio/ogg' };
+    const uploadMime = fullMime.startsWith('audio/') ? fullMime : (contentTypeMap[ext] || 'audio/mpeg');
     const buf = Buffer.from(m[2], 'base64');
-    if (buf.length > 15 * 1024 * 1024) return res.status(413).json({ ok: false, error: 'Ses dosyası en fazla 15MB olabilir.' });
+    if (buf.length > 25 * 1024 * 1024) return res.status(413).json({ ok: false, error: 'Ses dosyası en fazla 25MB olabilir.' });
     const id = 'aud_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7) + '.' + ext;
     if (SUPABASE_URL && SUPABASE_KEY) {
       try {
         const upRes = await fetch(`${SUPABASE_URL}/storage/v1/object/kilab-audio/${id}`, {
           method: 'POST',
           headers: supabaseHeaders({
-            'Content-Type': 'audio/' + mimeSub,
+            'Content-Type': uploadMime,
             'x-upsert': 'true'
           }),
           body: buf
@@ -1354,12 +1372,17 @@ app.post('/api/state', async (req, res) => {
       return true;
     }).slice(0, 5000);
   }
-  if (sharedState && Array.isArray(sharedState.reports) && !fromAdmin) {
+  if (sharedState && Array.isArray(sharedState.reports)) {
     const incReps = Array.isArray(incoming.reports) ? incoming.reports : [];
-    const existingIds = new Set(sharedState.reports.map(r => r.id));
-    const brandNewReps = incReps.filter(r => r && r.id && !existingIds.has(r.id));
-    // Mevcut şikayetlerin durumunu (Çözüldü/Kapatıldı) ve admin yanıtlarını normal istemci asla geri alamaz!
-    incoming.reports = [...brandNewReps, ...sharedState.reports];
+    if (!fromAdmin) {
+      const existingIds = new Set(sharedState.reports.map(r => r.id));
+      const brandNewReps = incReps.filter(r => r && r.id && !existingIds.has(r.id));
+      incoming.reports = [...brandNewReps, ...sharedState.reports];
+    } else {
+      const incIds = new Set(incReps.map(r => r && r.id).filter(Boolean));
+      const preservedReps = sharedState.reports.filter(r => r && r.id && !incIds.has(r.id));
+      incoming.reports = [...incReps, ...preservedReps];
+    }
   }
   if (sharedState && Array.isArray(sharedState.adminLogs) && !fromAdmin) {
     incoming.adminLogs = sharedState.adminLogs;
@@ -1408,6 +1431,11 @@ app.post('/api/state', async (req, res) => {
           likes: p._likesTouched ? (p.likes || []) : mergedLikes,
           comments: mergedComments,
           partners: Array.from(new Set([...(prev.partners || []), ...(p.partners || [])])),
+          partnerVocals: (() => {
+            const arr = [...(Array.isArray(prev.partnerVocals) ? prev.partnerVocals : []), ...(Array.isArray(p.partnerVocals) ? p.partnerVocals : [])];
+            const seen = new Set();
+            return arr.filter(x => { const k = (x && (x.userId + '_' + x.vocalUrl)) || ''; if (!k || seen.has(k)) return false; seen.add(k); return true; });
+          })(),
           vocalUrl: p.vocalUrl || prev.vocalUrl,
           duration: p.duration || prev.duration
         };
@@ -1467,13 +1495,19 @@ app.post('/api/state', async (req, res) => {
     }
   }
 
+  if (sharedState && !fromAdmin) {
+    ['featuredStarIds', 'featuredTrendIds', 'featuredMonthlyIds', 'featuredTopLikedIds', 'featuredTopDuetsIds', 'featuredTopGroupsIds'].forEach(k => {
+      if (Array.isArray(sharedState[k])) incoming[k] = sharedState[k];
+    });
+  }
+
   if (fromAdmin && sharedState && Array.isArray(sharedState.songs) && Array.isArray(incoming.songs)) {
     const incSet = new Set(incoming.songs.map(s => s && s.id).filter(Boolean));
     const newlyDeleted = sharedState.songs.filter(s => s && s.id && !incSet.has(s.id)).map(s => s.id);
     incoming.deletedSongIds = Array.from(new Set([...(sharedState.deletedSongIds || []), ...(incoming.deletedSongIds || []), ...newlyDeleted])).slice(-300);
   }
   persistSharedState(incoming);
-  if (fromAdmin) pushCloudNow().catch(() => {});
+  await pushCloudNow().catch(() => {});
   broadcastState();
   res.json({ ok: true });
 });

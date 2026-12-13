@@ -1,23 +1,34 @@
-# KILAB Yayınlama Rehberi
+# KILAB & KILAB ADMİN Yayınlama ve Güncelleme Rehberi
 
-Bu paket iki tamamen ayrı siteden oluşur:
-1. **`index.html`**: Kullanıcıların girdiği ana KILAB Karaoke & Canlı Sahne sitesi (içinde admin paneli kesinlikle yoktur).
-2. **`kilab-admin-portal.html`**: Tamamen ayrı bir sitede/portta çalışan, kullanıcı adı + şifre + PIN korumalı Admin Portalı.
+## 1. GitHub Güncellerken Hangi Dosyalar Değişir, Hangileri Dokunulmaz?
 
-## Varsayılan Admin Giriş Bilgileri
-- **Kullanıcı Adı:** `kilab_root`
-- **Şifre:** `KilabAdmin!2026`
-- **Güvenlik PIN:** `4829`
-*(Canlıya almadan önce `kilab-admin-portal.html` içindeki `ADMIN_CREDS` değerini mutlaka değiştirin.)*
+**Her güncellemede SADECE bu dosyaları yükleyin / üzerine yazın:**
+- **KILAB deposu (`kilab`)**: `index.html`, `server.js`, `package.json`, `YAYINLAMA_REHBERI.md`
+- **KILAB ADMİN deposu (`klbadmnwork`)**: `index.html`, `server.js`, `package.json`
 
-## 1. Hızlı Yayınlama (Render / Railway / VPS)
-```bash
-npm install
-npm start
-```
-- Ana Site: `http://sunucu-ip:3000` (veya `kilab.com`)
-- Ayrı Admin Portalı: `http://sunucu-ip:4000` (veya ayrı bir domain / alt domain: `yonetim.kilab-panel.com`)
+**GitHub'a ASLA yüklememeniz / üzerine yazmamanız gereken dosyalar (varsa olduğu gibi bırakın):**
+- `.env` (Gizli anahtarlar ve şifreleme ayarları)
+- `kilab-db.json` (Yerel yedek veritabanı)
+- `admins-db.json` (Yerel admin hesapları veritabanı)
+- `uploads/` veya `audio/` klasörleri
 
-## 2. Statik Yayınlama (Vercel / Netlify / Cloudflare Pages)
-- Ana site için yalnızca `index.html` dosyasını bir projeye yükleyin.
-- Admin paneli için `kilab-admin-portal.html` dosyasını (`index.html` olarak adlandırıp) **tamamen farklı bir projeye ve farklı bir linke** yükleyin.
+> Not: Render üzerindeki canlı veritabanınız **Supabase** (`SUPABASE_URL` ve `SUPABASE_KEY`) üzerinde tutulduğu için, yalnızca yukarıdaki 3–4 kod dosyasını güncellediğinizde kullanıcı e-postaları, şifreler, coinler, hediye çantaları, şikayet arşivleri ve admin yetkileri korunur.
+
+## 2. Render Ortam Değişkenleri (Environment Variables)
+
+### KILAB (`kilab.onrender.com`)
+- `SUPABASE_URL`: `https://ltmrrsbeatvmiouvbrdl.supabase.co`
+- `SUPABASE_KEY`: Supabase `sb_secret_...` anahtarınız
+- `KILAB_ADMIN_SECRET`: KILAB ADMİN ile aynı gizli anahtar
+
+### KILAB ADMİN (`klbadmnwork.onrender.com`)
+- `KILAB_API_URL`: `https://kilab.onrender.com`
+- `SUPABASE_URL`: `https://ltmrrsbeatvmiouvbrdl.supabase.co`
+- `SUPABASE_KEY`: Supabase `sb_secret_...` anahtarınız
+- `KILAB_ADMIN_SECRET`: KILAB ile aynı gizli anahtar
+
+## 3. Adım Adım Güncelleme
+1. İndirdiğiniz `kilab-deploy.zip` içindeki dosyaları (`index.html`, `server.js`, `package.json`, `YAYINLAMA_REHBERI.md`) GitHub'daki `kilab` deponuza yükleyip commit edin.
+2. İndirdiğiniz `klbadmnwork-deploy.zip` içindeki dosyaları (`index.html`, `server.js`, `package.json`) GitHub'daki `klbadmnwork` deponuza yükleyip commit edin.
+3. Render panelinde her iki servis için **Manual Deploy -> Deploy latest commit** (veya otomatik deploy aktifse tamamlanmasını bekleyin).
+4. Kontrol için tarayıcıda `https://kilab.onrender.com/api/health` adresini açıp `"supabaseConfigured": true` göründüğünü doğrulayın.

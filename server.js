@@ -219,7 +219,7 @@ async function loadFromCloudIfConfigured() {
         lastSupabaseRead = { ok: false, status: r.status, error: errTxt.slice(0, 200), at: new Date().toISOString() };
         console.warn('Supabase yükleme HTTP hatası:', r.status, errTxt.slice(0, 200));
       }
-    } catch (e) { console.warn('Supabase yükleme hatası:', e.message); }
+    } catch (e) { lastSupabaseRead = { ok: false, status: 0, error: e.message || 'fetch error', at: new Date().toISOString() }; console.warn('Supabase yükleme hatası:', e.message); }
   }
   if (!CLOUD_DB_URL) return;
   try {
@@ -1082,14 +1082,26 @@ app.post('/api/audio/upload', rateLimit(20, 60000), async (req, res) => {
     const id = 'aud_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7) + '.' + ext;
     if (SUPABASE_URL && SUPABASE_KEY) {
       try {
-        const upRes = await fetch(`${SUPABASE_URL}/storage/v1/object/kilab-audio/${id}`, {
+        let upRes = await fetch(`${SUPABASE_URL}/storage/v1/object/kilab-audio/${id}`, {
           method: 'POST',
-          headers: supabaseHeaders({
-            'Content-Type': uploadMime,
-            'x-upsert': 'true'
-          }),
+          headers: supabaseHeaders({ 'Content-Type': uploadMime, 'x-upsert': 'true' }),
           body: buf
         });
+        if (!upRes.ok) {
+          const errTxt = await upRes.text().catch(() => '');
+          console.warn('Supabase ses yükleme yanıtı:', upRes.status, errTxt.slice(0, 150));
+          // Bucket yoksa otomatik oluştur ve tekrar dene
+          await fetch(`${SUPABASE_URL}/storage/v1/bucket`, {
+            method: 'POST',
+            headers: supabaseHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ id: 'kilab-audio', name: 'kilab-audio', public: true })
+          }).catch(() => {});
+          upRes = await fetch(`${SUPABASE_URL}/storage/v1/object/kilab-audio/${id}`, {
+            method: 'POST',
+            headers: supabaseHeaders({ 'Content-Type': uploadMime, 'x-upsert': 'true' }),
+            body: buf
+          });
+        }
         if (upRes.ok) {
           const pubUrl = `${SUPABASE_URL}/storage/v1/object/public/kilab-audio/${id}`;
           return res.json({ ok: true, id, url: pubUrl, name: String(fileName || id) });
@@ -1107,9 +1119,14 @@ app.get('/api/audio/:id', (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   const safeId = path.basename(String(req.params.id || ''));
   const filePath = path.join(AUDIO_DIR, safeId);
-  if (!safeId || !fs.existsSync(filePath)) return res.status(404).send('Ses bulunamadı');
-  res.setHeader('Cache-Control', 'public, max-age=86400');
-  res.sendFile(filePath);
+  if (safeId && fs.existsSync(filePath)) {
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    return res.sendFile(filePath);
+  }
+  if (safeId && SUPABASE_URL) {
+    return res.redirect(302, `${SUPABASE_URL}/storage/v1/object/public/kilab-audio/${safeId}`);
+  }
+  res.status(404).send('Ses bulunamadı');
 });
 
 app.post('/api/performances/like', async (req, res) => {
@@ -1496,6 +1513,7 @@ app.post('/api/state', async (req, res) => {
   }
 
   if (sharedState && !fromAdmin) {
+    if (sharedState.featuredMeta) incoming.featuredMeta = sharedState.featuredMeta;
     ['featuredStarIds', 'featuredTrendIds', 'featuredMonthlyIds', 'featuredTopLikedIds', 'featuredTopDuetsIds', 'featuredTopGroupsIds'].forEach(k => {
       if (Array.isArray(sharedState[k])) incoming[k] = sharedState[k];
     });
@@ -1505,6 +1523,9 @@ app.post('/api/state', async (req, res) => {
     const incSet = new Set(incoming.songs.map(s => s && s.id).filter(Boolean));
     const newlyDeleted = sharedState.songs.filter(s => s && s.id && !incSet.has(s.id)).map(s => s.id);
     incoming.deletedSongIds = Array.from(new Set([...(sharedState.deletedSongIds || []), ...(incoming.deletedSongIds || []), ...newlyDeleted])).slice(-300);
+  }
+  if (sharedState && Array.isArray(sharedState.users) && sharedState.users.length > 1 && (!Array.isArray(incoming.users) || incoming.users.length <= 1) && !fromAdmin) {
+    incoming.users = sharedState.users;
   }
   persistSharedState(incoming);
   await pushCloudNow().catch(() => {});

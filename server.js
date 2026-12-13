@@ -1306,9 +1306,6 @@ app.post('/api/state', async (req, res) => {
     // Mevcut şikayetlerin durumunu (Çözüldü/Kapatıldı) ve admin yanıtlarını normal istemci asla geri alamaz!
     incoming.reports = [...brandNewReps, ...sharedState.reports];
   }
-  if (sharedState && Array.isArray(sharedState.adminLogs) && !fromAdmin) {
-    incoming.adminLogs = sharedState.adminLogs;
-  }
 
   // Şarkıları, performansları (beğeni/yorum/vokal dahil), canlı yayınları ve sesli odaları koruyarak birleştir
   if (sharedState && !fromAdmin) {

@@ -541,9 +541,11 @@
                   rm.messages.push(msg.message);
                   if (activeLiveRoomId === msg.roomId) {
                     const box = document.getElementById('liveChatBox');
-                    if (box && !isBlocked(msg.message.userId)) {
+                    if (box && !isBlocked(msg.message.userId) && !box.querySelector(`[data-msg-id="${msg.message.id}"]`)) {
                       const row = document.createElement('div');
-                      row.innerHTML = `<strong class="text-orange-400">${escapeHtml(getUser(msg.message.userId).displayName)}:</strong> ${escapeHtml(msg.message.text)}`;
+                      row.dataset.msgId = msg.message.id;
+                      row.className = 'bg-black/35 backdrop-blur-sm rounded-xl px-2.5 py-1 w-fit max-w-full';
+                      row.innerHTML = `<strong class="text-orange-400">${escapeHtml(getUser(msg.message.userId).displayName)}:</strong> <span class="text-slate-100">${escapeHtml(msg.message.text)}</span>`;
                       box.appendChild(row);
                       box.scrollTop = box.scrollHeight;
                     }
@@ -1152,7 +1154,15 @@
       monitorEnabled: false, noiseSuppressionEnabled: false, wiredHeadphoneMode: false, _deviceChangeBound: false, currentEffect: 'studio', reverbPct: 22, delayPct: 6,
       micVolume: 1.45, musicVolume: 0.85, roomMasterVolume: 1.0, synthTimer: null, audioEl: null, musicGain: null, musicMediaSrc: null, masterMixLimiter: null,
 
+      _activateAudioSession() {
+        try {
+          if (navigator.audioSession && navigator.audioSession.type !== 'play-and-record') {
+            navigator.audioSession.type = 'play-and-record';
+          }
+        } catch (e) {}
+      },
       ensureCtx() {
+        this._activateAudioSession();
         if (!this.ctx) {
           const AC = window.AudioContext || window.webkitAudioContext;
           if (!AC) return null;
@@ -1427,11 +1437,15 @@
               if (preferredOutId) this.applyOutputDevice(preferredOutId);
             } catch (e) {}
           }
+          this._activateAudioSession();
+          const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
           const ns = forWebRTC ? (this.noiseSuppressionEnabled !== false) : !!this.noiseSuppressionEnabled;
           const useEc = forWebRTC && !this.wiredHeadphoneMode;
           const useAgc = forWebRTC && !this.wiredHeadphoneMode && ns;
-          const audioConstraints = { echoCancellation: useEc, noiseSuppression: ns, autoGainControl: useAgc, channelCount: { ideal: 1 }, sampleRate: { ideal: 48000 }, sampleSize: { ideal: 16 } };
-          if (preferredMicId) audioConstraints.deviceId = { ideal: preferredMicId };
+          const audioConstraints = isIOS
+            ? { echoCancellation: useEc, noiseSuppression: ns, autoGainControl: useAgc }
+            : { echoCancellation: useEc, noiseSuppression: ns, autoGainControl: useAgc, channelCount: { ideal: 1 }, sampleRate: { ideal: 48000 }, sampleSize: { ideal: 16 } };
+          if (preferredMicId && !isIOS) audioConstraints.deviceId = { ideal: preferredMicId };
           if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
             throw new Error('Tarayıcı mikrofon erişimini (getUserMedia) desteklemiyor.');
           }
@@ -1826,18 +1840,21 @@
         }
       },
       async enableMic() {
-        if (this.localStream) {
+        const hasLiveLocal = !!(this.localStream && this.localStream.getAudioTracks && this.localStream.getAudioTracks().some(t => t.readyState === 'live'));
+        if (hasLiveLocal && AudioEngine.hasLiveMicTrack()) {
           this.micMuted = false;
           this.localStream.getAudioTracks().forEach(t => t.enabled = true);
           return true;
         }
+        this.localStream = null;
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return false;
         try {
+          AudioEngine.ensureCtx();
           const stream = (await AudioEngine.ensureMicPipeline(true)) || await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
           this.localStream = stream;
           this.micMuted = false;
           const track = stream.getAudioTracks()[0];
-          Object.values(this.peers).forEach(pc => {
+          for (const pc of Object.values(this.peers)) {
             try {
               (pc.getTransceivers ? pc.getTransceivers() : []).forEach(tr => {
                 if (tr.sender && (!tr.sender.track || tr.sender.track.kind === 'audio')) {
@@ -1848,12 +1865,15 @@
             const senders = pc.getSenders ? pc.getSenders() : [];
             const audioSender = senders.find(s => (s.track && s.track.kind === 'audio') || !s.track);
             if (audioSender && track) {
-              audioSender.replaceTrack(track).catch(() => { try { pc.addTrack(track, stream); } catch (e) {} });
+              try { await audioSender.replaceTrack(track); } catch (e) { try { pc.addTrack(track, stream); } catch (e2) {} }
             } else if (track) {
               try { pc.addTrack(track, stream); } catch (e) {}
             }
-          });
+          }
           await this.renegotiateAll();
+          if (this.ws && this.ws.readyState === 1) {
+            this.ws.send(JSON.stringify({ type: 'mic-state-changed', active: true }));
+          }
           if (typeof enforceRoomMuteState === 'function') enforceRoomMuteState();
           return true;
         } catch (e) {
@@ -1862,6 +1882,15 @@
         }
       },
       disableMic() {
+        Object.values(this.peers || {}).forEach(pc => {
+          try {
+            (pc.getSenders ? pc.getSenders() : []).forEach(s => {
+              if (s.track && s.track.kind === 'audio') {
+                s.replaceTrack(null).catch(() => {});
+              }
+            });
+          } catch (e) {}
+        });
         if (this.localStream) {
           const isEngineDest = AudioEngine.webrtcDest && this.localStream === AudioEngine.webrtcDest.stream;
           if (!isEngineDest) {
@@ -1871,6 +1900,9 @@
         }
         AudioEngine.stopMicStream();
         this.micMuted = true;
+        if (this.ws && this.ws.readyState === 1) {
+          try { this.ws.send(JSON.stringify({ type: 'mic-state-changed', active: false })); } catch (e) {}
+        }
       },
       async toggleLocalMic() {
         if (!this.localStream) {
@@ -1906,6 +1938,23 @@
               const msg = JSON.parse(ev.data);
               if (msg.type === 'time-sync-res') {
                 SynchronizationEngine.handleSyncResponse(msg);
+                return;
+              }
+              if (msg.type === 'mic-state-changed') {
+                this.unlockAudio();
+                return;
+              }
+              if (msg.type === 'mic2-invite' && msg.roomId && msg.targetUserId) {
+                const me = typeof getCurrentUser === 'function' ? getCurrentUser() : null;
+                if (me && me.id === msg.targetUserId && activeLiveRoomId === msg.roomId) {
+                  const rm = state.liveRooms.find(x => x.id === msg.roomId);
+                  if (rm) {
+                    rm.mic2Invites = rm.mic2Invites || [];
+                    if (!rm.mic2Invites.includes(me.id)) rm.mic2Invites.push(me.id);
+                    rm.mic2InviteFrom = msg.fromUserId || rm.mic1UserId || rm.hostId;
+                    renderLiveRoomModal();
+                  }
+                }
                 return;
               }
               if (msg.type === 'peer-joined' && msg.peerId) {
@@ -2898,7 +2947,12 @@
                       const isChorus = /nakarat|chorus/i.test(l.text || '');
                       const isBridge = /köprü|bridge|solo/i.test(l.text || '');
                       const pCls = isChorus ? 'text-amber-300 border-l-2 border-amber-400/70' : (isBridge ? 'text-violet-300 border-l-2 border-violet-400/70' : (l.part === '2' ? 'text-sky-300' : (l.part === 'both' ? 'text-emerald-300' : 'text-orange-400')));
-                      return `<div id="stLyr_${idx}" onclick="seekStudioToLyricTime(${Number(l.time || idx * 4)})" class="cursor-pointer hover:bg-white/5 px-3 py-1.5 rounded-xl text-base sm:text-lg font-bold transition ${pCls} opacity-70">${escapeHtml(l.text)}</div>`;
+                      const pTag = l.part === 'both'
+                        ? '<span class="text-emerald-400 font-black mr-1.5">[Birlikte]</span>'
+                        : (l.part === '2'
+                          ? '<span class="text-sky-400 font-black mr-1.5">[2. Part]</span>'
+                          : '<span class="text-orange-400 font-black mr-1.5">[1. Part]</span>');
+                      return `<div id="stLyr_${idx}" onclick="seekStudioToLyricTime(${Number(l.time || idx * 4)})" class="cursor-pointer hover:bg-white/5 px-3 py-1.5 rounded-xl text-base sm:text-lg font-bold transition ${pCls} opacity-70">${pTag}${escapeHtml(l.text)}</div>`;
                     }).join('')
                   : `<div class="text-sm text-slate-400 pt-16">${curSong ? '🎵 Serbest altyapı — sözsüz kayıt alabilirsin.' : 'Önce yukarıdan şarkı arayıp seçin.'}</div>`
                 }
@@ -3635,10 +3689,16 @@
             const mimes = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'];
             const pickedMime = mimes.find(mt => { try { return MediaRecorder.isTypeSupported(mt); } catch (e) { return false; } });
             const opts = pickedMime ? { mimeType: pickedMime, audioBitsPerSecond: 128000 } : { audioBitsPerSecond: 128000 };
-            const createRec = (stream, chunkTarget) => {
+            const createRec = (stream, chunkTarget, isPrimary = false) => {
               let r;
               try { r = new MediaRecorder(stream, opts); }
               catch (mrErr) { r = new MediaRecorder(stream); }
+              r.onstart = () => {
+                if (isPrimary && studioState) {
+                  const baCur = document.getElementById('kilabBackingAudio');
+                  studioState.recStartBackingTime = (baCur && isFinite(baCur.currentTime)) ? baCur.currentTime : (studioState.elapsed || 0);
+                }
+              };
               r.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0 && studioState) chunkTarget.push(ev.data); };
               r.onerror = (ev) => {
                 console.error('MediaRecorder hatası:', ev);
@@ -3647,9 +3707,9 @@
               r.start(250);
               return r;
             };
-            studioState.recorder = createRec(recStream, studioState.currentChunks);
+            studioState.recorder = createRec(recStream, studioState.currentChunks, true);
             if (mixStream) {
-              try { studioState.mixRecorder = createRec(mixStream, studioState.mixChunks); }
+              try { studioState.mixRecorder = createRec(mixStream, studioState.mixChunks, false); }
               catch (me) { console.warn('mixRecorder başlatılamadı:', me); }
             }
           } catch (e) {
@@ -3798,7 +3858,7 @@
         studioState.targetPerf.partners.push(me.id);
         if (vocalUrl) {
           studioState.targetPerf.partnerVocals = studioState.targetPerf.partnerVocals || [];
-          studioState.targetPerf.partnerVocals.push({ userId: me.id, vocalUrl, segments: studioState.vocalSegments || [], latencyOffsetSec: studioState.latencyOffsetSec || 0.09, vocalVolume: AudioEngine.micVolume, effect: studioState.effect, reverbLevel: AudioEngine.reverbPct, delayLevel: AudioEngine.delayPct });
+          studioState.targetPerf.partnerVocals.push({ userId: me.id, vocalUrl, segments: studioState.vocalSegments || [], latencyOffsetSec: studioState.latencyOffsetSec || 0.09, recStartBackingTime: studioState.recStartBackingTime || 0, vocalVolume: AudioEngine.micVolume, effect: studioState.effect, reverbLevel: AudioEngine.reverbPct, delayLevel: AudioEngine.delayPct });
         }
         pushNotification(studioState.targetPerf.ownerId, `${me.displayName} grup düetine katıldı!`, '🎤', 'duets', studioState.targetPerf.id);
         pushActivity(me.id, 'duet', `${studioState.song.title} grup düetine katıldı`, studioState.targetPerf.id, studioState.song.id);
@@ -3812,10 +3872,10 @@
           sourceOpenDuetId: studioState.targetPerf.id,
           ownerId: studioState.targetPerf.ownerId, partners: [me.id], isPrivate: false, invitedUserIds: [],
           effect: studioState.effect, reverbLevel: AudioEngine.reverbPct, delayLevel: AudioEngine.delayPct,
-          vocalVolume: AudioEngine.micVolume, musicVolume: AudioEngine.musicVolume, latencyOffsetSec: studioState.targetPerf.latencyOffsetSec || 0.09,
+          vocalVolume: AudioEngine.micVolume, musicVolume: AudioEngine.musicVolume, latencyOffsetSec: studioState.targetPerf.latencyOffsetSec || 0.09, recStartBackingTime: studioState.targetPerf.recStartBackingTime || 0,
           vocalSegments: studioState.vocalSegments || [], duetPart: studioState.duetPart || '2',
           vocalUrl: studioState.targetPerf.vocalUrl || null,
-          partnerVocals: vocalUrl ? [{ userId: me.id, vocalUrl, segments: studioState.vocalSegments || [], latencyOffsetSec: studioState.latencyOffsetSec || 0.09, vocalVolume: AudioEngine.micVolume }] : [],
+          partnerVocals: vocalUrl ? [{ userId: me.id, vocalUrl, segments: studioState.vocalSegments || [], latencyOffsetSec: studioState.latencyOffsetSec || 0.09, recStartBackingTime: studioState.recStartBackingTime || 0, vocalVolume: AudioEngine.micVolume }] : [],
           duration: fullDur, recordedDuration: duetDur,
           caption: cap, createdAtMs: Date.now(), createdAt: formatExactTimeTR(Date.now()), listens: 1, likes: [], favorites: [], gifts: 0, comments: []
         };
@@ -3829,7 +3889,7 @@
         id: 'p' + Date.now(), songId: studioState.song.id, mode: studioState.mode,
         ownerId: me.id, partners: [], isPrivate, invitedUserIds: [],
         effect: studioState.effect, reverbLevel: AudioEngine.reverbPct, delayLevel: AudioEngine.delayPct,
-        vocalVolume: AudioEngine.micVolume, musicVolume: AudioEngine.musicVolume, latencyOffsetSec: studioState.latencyOffsetSec || 0.09,
+        vocalVolume: AudioEngine.micVolume, musicVolume: AudioEngine.musicVolume, latencyOffsetSec: studioState.latencyOffsetSec || 0.09, recStartBackingTime: studioState.recStartBackingTime || 0,
         vocalSegments: studioState.vocalSegments || [], duetPart: studioState.duetPart || '1',
         vocalUrl, duration: fullDur, recordedDuration: recDur,
         caption: cap, createdAtMs: Date.now(), createdAt: formatExactTimeTR(Date.now()), listens: 1, likes: [], favorites: [], gifts: 0, comments: []
@@ -3917,10 +3977,57 @@
         const existing = state.liveRooms.find(x => x.hostId === me.id);
         if (existing) { showToast('Zaten aktif bir canlı yayının var, yayınına yönlendiriliyorsun.', 'info'); openLiveRoom(existing.id); return; }
         if (!isUserVip(me)) { showToast('Canlı yayın açmak için VIP üyelik gereklidir.', 'error'); switchTab('shop'); return; }
+        openCreateLiveRoomModal();
+      };
+    }
+
+    function openCreateLiveRoomModal() {
+      const me = getCurrentUser(); if (!me) return;
+      let selectedPrivacy = 'public';
+      openModal(`
+        <div class="space-y-4">
+          <div class="flex justify-between items-center">
+            <h3 class="text-base font-black">🎙️ Canlı Yayın Başlat</h3>
+            <button onclick="closeModal()" class="p-1.5 rounded-full hover:bg-white/10"><i data-lucide="x" class="w-5 h-5"></i></button>
+          </div>
+          <div class="space-y-1.5">
+            <label class="text-xs font-bold text-slate-300">Canlı Yayın Adı</label>
+            <input id="newLiveTitleIn" type="text" value="${escapeHtml(me.displayName)} Canlı Sahne" maxlength="60" placeholder="Yayın başlığı yazın..." class="w-full bg-kilab-surface border border-kilab-border rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-orange-500"/>
+          </div>
+          <div class="space-y-1.5">
+            <label class="text-xs font-bold text-slate-300">Yayın Gizliliği</label>
+            <div class="grid grid-cols-2 gap-2 text-xs">
+              <button type="button" id="livePrivacyPublicBtn" class="py-2.5 px-3 rounded-xl border font-bold border-orange-400 bg-orange-500/20 text-orange-200">🌐 Herkese Açık</button>
+              <button type="button" id="livePrivacyPrivateBtn" class="py-2.5 px-3 rounded-xl border font-bold border-kilab-border bg-kilab-surface text-slate-300">🔒 Gizli Başlat</button>
+            </div>
+            <p id="livePrivacyHint" class="text-[11px] text-slate-400">Herkes canlı yayın listesinde görüp katılabilir.</p>
+          </div>
+          <button id="confirmStartLiveBtn" class="w-full py-3 rounded-xl orange-btn text-sm font-black text-white">🔴 Yayını Başlat</button>
+        </div>
+      `);
+      const pubBtn = document.getElementById('livePrivacyPublicBtn');
+      const prvBtn = document.getElementById('livePrivacyPrivateBtn');
+      const hint = document.getElementById('livePrivacyHint');
+      pubBtn.onclick = () => {
+        selectedPrivacy = 'public';
+        pubBtn.className = 'py-2.5 px-3 rounded-xl border font-bold border-orange-400 bg-orange-500/20 text-orange-200';
+        prvBtn.className = 'py-2.5 px-3 rounded-xl border font-bold border-kilab-border bg-kilab-surface text-slate-300';
+        hint.textContent = 'Herkes canlı yayın listesinde görüp katılabilir.';
+      };
+      prvBtn.onclick = () => {
+        selectedPrivacy = 'private';
+        prvBtn.className = 'py-2.5 px-3 rounded-xl border font-bold border-amber-400 bg-amber-500/20 text-amber-200';
+        pubBtn.className = 'py-2.5 px-3 rounded-xl border font-bold border-kilab-border bg-kilab-surface text-slate-300';
+        hint.textContent = 'Liste dışı gizli yayın; sadece mesajla davet ettiklerin katılabilir.';
+      };
+      document.getElementById('confirmStartLiveBtn').onclick = () => {
+        const title = (document.getElementById('newLiveTitleIn').value || '').trim() || `${me.displayName} Canlı Sahne`;
+        const isPriv = selectedPrivacy === 'private';
         const maxRoomUid = [...state.liveRooms, ...state.voiceRooms].reduce((mx, x) => Math.max(mx, Number(x.roomUid || 2000000000)), 2000000000);
-        const r = { id: 'r' + Date.now(), startedAt: Date.now(), roomUid: String(maxRoomUid + 1), title: `${me.displayName} Canlı Sahne`, hostId: me.id, mic1UserId: me.id, mic2UserId: null, micQueue: [], mic2PendingRequests: [], moderators: [], bannedUsers: [], mutedUsers: [], songId: (state.songs[0] && state.songs[0].id) || 'none', viewers: 1, isPlaying: false, currentTime: 0, mic1LocalVolForMic2: 100, mic2LocalVolForMic1: 100, effect: 'pine', messages: [] };
+        const r = { id: 'r' + Date.now(), startedAt: Date.now(), roomUid: String(maxRoomUid + 1), title, isHidden: isPriv, isLocked: isPriv, hostId: me.id, mic1UserId: me.id, mic2UserId: null, micQueue: [], mic2PendingRequests: [], mic2Invites: [], moderators: [], bannedUsers: [], mutedUsers: [], songId: (state.songs[0] && state.songs[0].id) || 'none', viewers: 1, isPlaying: false, currentTime: 0, mic1LocalVolForMic2: 100, mic2LocalVolForMic1: 100, effect: 'pine', messages: [] };
         state.liveRooms.unshift(r); saveState(); openLiveRoom(r.id);
       };
+      lucide.createIcons();
     }
 
     let activeLiveRoomId = null;
@@ -4236,7 +4343,10 @@
           ` : ''}
 
           <!-- Invite / Mute Alerts -->
-          ${me && (r.mic2Invites || []).includes(me.id) && !onMic2 ? `<div class="mx-3 mt-1.5 shrink-0 bg-orange-500/25 border border-orange-400 rounded-xl p-2.5 text-[11px] flex items-center justify-between gap-2 z-20"><span class="font-bold text-orange-100">🎙️ 2. Mikrofona davet edildin!</span><div class="flex gap-1.5"><button onclick="acceptMic2Invite('${r.id}')" class="px-2.5 py-1 rounded-lg bg-emerald-600 font-bold">Kabul Et</button><button onclick="declineMic2Invite('${r.id}')" class="px-2.5 py-1 rounded-lg bg-slate-700 font-bold">Reddet</button></div></div>` : ''}
+          ${me && (r.mic2Invites || []).includes(me.id) && !onMic2 ? (() => {
+            const inviter = getUser(r.mic2InviteFrom || r.mic1UserId || r.hostId);
+            return `<div class="mx-3 mt-1.5 shrink-0 bg-orange-500/30 border-2 border-orange-400 rounded-2xl p-3 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-lg z-30"><span class="font-bold text-orange-100">🎙️ <strong>${escapeHtml(inviter.displayName)}</strong> (@${escapeHtml(inviter.username)}) seni mikrofona davet ediyor, hazır mısın?</span><div class="flex gap-2 shrink-0"><button onclick="acceptMic2Invite('${r.id}')" class="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 font-black text-white">✅ Kabul Et</button><button onclick="declineMic2Invite('${r.id}')" class="px-3.5 py-1.5 rounded-xl bg-slate-700 hover:bg-slate-600 font-bold text-slate-200">❌ Reddet</button></div></div>`;
+          })() : ''}
           ${r.ghostAdminSpeaking && r.ghostAdminSpeaking.active ? `<div class="mx-3 mt-1.5 shrink-0 bg-emerald-500/20 border border-emerald-400/50 rounded-xl px-3 py-1.5 text-[11px] font-bold text-emerald-200 animate-pulse z-20">🎙️ KILAB Yetkili Ses Kanalı Aktif</div>` : ''}
           ${me && (r.mutedUsers || []).includes(me.id) ? `<div class="mx-3 mt-1.5 shrink-0 bg-rose-500/25 border border-rose-400/50 rounded-xl px-3 py-1.5 text-[11px] font-bold text-rose-200 z-20">🔇 Bu yayında susturuldun.</div>` : ''}
 
@@ -4249,7 +4359,7 @@
                     ${avatarHtml(mic1U, 'w-14 h-14 sm:w-16 sm:h-16 text-sm')}
                   </button>
                   <div class="text-[11px] font-bold max-w-[84px] truncate">${displayNameHtml(mic1U)}</div>
-                  ${onMic1 ? `<button onclick="stepDownMic1('${r.id}')" class="px-2 py-0.5 rounded-full bg-white/15 text-[9px] font-bold hover:bg-rose-500/40">Mik Bırak</button>` : `<span class="text-[9px] text-orange-300 font-bold">1. Mikrofon</span>`}
+                  ${onMic1 ? `<button onclick="stepDownMic1('${r.id}')" class="px-2.5 py-0.5 rounded-full bg-rose-500/30 text-rose-100 text-[9px] font-bold hover:bg-rose-500/50">Mikrofonu Bırak</button>` : `<span class="text-[9px] text-orange-300 font-bold">1. Mikrofon</span>`}
                 ` : `
                   <div class="w-14 h-14 rounded-full bg-white/5 border border-dashed border-orange-400/40 flex items-center justify-center text-xs text-orange-300">1. Mik</div>
                   ${me ? `<button onclick="takeMic1('${r.id}')" class="px-2 py-0.5 rounded-full orange-btn text-[9px] font-bold">1. Mika Geç</button>` : `<span class="text-[10px] text-slate-400">Boş</span>`}
@@ -4268,7 +4378,7 @@
                     ${avatarHtml(mic2U, 'w-14 h-14 sm:w-16 sm:h-16 text-sm')}
                   </button>
                   <div class="text-[11px] font-bold max-w-[84px] truncate">${displayNameHtml(mic2U)}</div>
-                  ${(onMic2 || isHost || onMic1) ? `<button onclick="removeMic2('${r.id}')" class="px-2 py-0.5 rounded-full bg-rose-500/30 text-rose-200 text-[9px] font-bold">İndir</button>` : `<span class="text-[9px] text-sky-300 font-bold">2. Mikrofon</span>`}
+                  ${onMic2 ? `<button onclick="removeMic2('${r.id}')" class="px-2.5 py-0.5 rounded-full bg-rose-500/30 text-rose-100 text-[9px] font-bold hover:bg-rose-500/50">Mikrofonu Bırak</button>` : ((isHost || onMic1) ? `<button onclick="removeMic2('${r.id}')" class="px-2 py-0.5 rounded-full bg-rose-500/30 text-rose-200 text-[9px] font-bold">İndir</button>` : `<span class="text-[9px] text-sky-300 font-bold">2. Mikrofon</span>`)}
                 ` : `
                   <div class="w-14 h-14 rounded-full bg-white/5 border border-dashed border-sky-400/35 flex items-center justify-center text-xs text-slate-300">2. Mik</div>
                   ${me && !onMic1 ? `<button onclick="requestMic2('${r.id}')" class="px-2 py-0.5 rounded-full orange-btn text-[9px] font-bold">Mik İste</button>` : `<span class="text-[9px] text-slate-400">Davet Bekliyor</span>`}
@@ -4296,7 +4406,9 @@
                   const isChorus = /nakarat|chorus/i.test(l.text || '');
                   const pColor = isChorus ? 'text-amber-300' : (l.part === '2' ? 'text-sky-300' : (l.part === 'both' ? 'text-emerald-300' : 'text-orange-300'));
                   const badgeCls = l.part === '2' ? 'text-sky-400' : (l.part === 'both' ? 'text-emerald-400' : 'text-orange-400');
-                  return `<div id="liveLyr_${idx}" data-time="${l.time || idx * 4}" onclick="seekToLyricTime('${r.id}', ${l.time || idx * 4})" class="cursor-pointer hover:bg-white/10 px-3 py-1.5 rounded-xl transition ${pColor} ${idx === 0 ? 'font-bold bg-orange-500/15' : ''}"><span class="${badgeCls} font-bold">[${l.part === 'both' ? 'Birlikte' : 'P' + l.part}]</span> ${escapeHtml(l.text)}</div>`;
+                  const partTxt = l.part === 'both' ? 'Birlikte' : (l.part === '2' ? '2. Part' : '1. Part');
+                  const isMyPart = (onMic1 && (l.part === '1' || !l.part || l.part === 'both')) || (onMic2 && (l.part === '2' || l.part === 'both'));
+                  return `<div id="liveLyr_${idx}" data-time="${l.time || idx * 4}" onclick="seekToLyricTime('${r.id}', ${l.time || idx * 4})" class="cursor-pointer hover:bg-white/10 px-3 py-1.5 rounded-xl transition ${pColor} ${isMyPart ? '' : 'opacity-65'} ${idx === 0 ? 'font-bold bg-orange-500/15' : ''}"><span class="${badgeCls} font-black">[${partTxt}]</span> ${escapeHtml(l.text)}</div>`;
                 }).join('') : '<div class="text-slate-400 pt-10 text-xs">Şarkı seçip ▶ Başlat butonuna dokunarak sözleri açabilirsin.</div>'}
               </div>
               <div class="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-white/10 text-[10px]">
@@ -4310,12 +4422,20 @@
               </div>
             </div>
           ` : `
-            ${(r.isPlaying && song) ? `
-              <div class="mx-3 mb-1.5 shrink-0 bg-orange-500/15 border border-orange-400/35 rounded-xl px-3 py-1.5 text-[11px] font-bold text-orange-200 flex items-center justify-between gap-2 z-10">
-                <span class="truncate">🎵 Çalan Şarkı: ${escapeHtml(song.title)} — ${escapeHtml(song.artist || '')}</span>
-                <label class="flex items-center gap-1.5 text-[10px] shrink-0"><span>🔊</span><input type="range" min="0" max="1.2" step="0.05" value="${AudioEngine.roomMasterVolume}" oninput="WebRTCClient.setRoomMasterVolume(this.value)" class="w-16 accent-orange-400"/></label>
+            <div class="mx-3 mb-1.5 shrink-0 bg-black/30 backdrop-blur-md rounded-2xl p-3 border border-white/10 space-y-2 z-10">
+              ${(r.isPlaying && song) ? `
+                <div class="flex items-center justify-between gap-2 text-[11px] font-bold text-orange-200">
+                  <span class="truncate">🎵 Çalan Şarkı: ${escapeHtml(song.title)} — ${escapeHtml(song.artist || '')}</span>
+                  <label class="flex items-center gap-1.5 text-[10px] shrink-0"><span>🔊</span><input type="range" min="0" max="1.2" step="0.05" value="${AudioEngine.roomMasterVolume}" oninput="WebRTCClient.setRoomMasterVolume(this.value)" class="w-16 accent-orange-400"/></label>
+                </div>
+              ` : ''}
+              <div class="flex flex-col items-center justify-center py-2 gap-1.5">
+                <div class="flex items-end justify-center gap-1.5 h-9">
+                  ${(r.mic1UserId || r.mic2UserId) ? [0,0.12,0.24,0.08,0.3,0.16,0.04,0.22,0.14].map((d, i) => `<span class="w-1.5 rounded-full ${i%2===0?'bg-gradient-to-t from-orange-500 to-amber-300':'bg-gradient-to-t from-sky-500 to-cyan-300'} sound-bar" style="height:${18 + (i%3)*8}px;animation-delay:${d}s"></span>`).join('') : '<span class="text-xs text-slate-400">🎙️ Sahne şu an sessiz</span>'}
+                </div>
+                <div class="text-[10px] font-bold ${(r.mic1UserId || r.mic2UserId) ? 'text-emerald-300' : 'text-slate-400'}">${(r.mic1UserId || r.mic2UserId) ? '🔊 Sahne Canlı Ses Yayını Aktif' : 'Mikrofona geçmek için sıraya girebilirsin'}</div>
               </div>
-            ` : ''}
+            </div>
           `}
 
           <!-- Floating Transparent Chat Overlay -->
@@ -4340,22 +4460,27 @@
               <button onclick="${(onMic1 || onMic2) ? `liveSongSearch=''; openLiveSongBookModal('${r.id}');` : `openLiveQueueAndModModal('${r.id}')`}" class="w-12 h-12 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-xl border border-white/25" title="${(onMic1 || onMic2) ? 'Şarkı Kitabı' : 'Sahne Sırası'}">${(onMic1 || onMic2) ? '🎵' : '📋'}</button>
               ${(onMic1 || onMic2) ? `<button onclick="WebRTCClient.toggleLocalMic()" class="w-10 h-10 rounded-full ${WebRTCClient.micMuted ? 'bg-rose-600/80' : 'bg-emerald-600/80'} flex items-center justify-center text-base border border-white/15" title="Mikrofon Aç/Kapat">🎙️</button>` : `<button onclick="WebRTCClient.unlockAudio(); showToast('Canlı yayın sesi açıldı!', 'success');" class="w-10 h-10 rounded-full bg-emerald-600/80 hover:bg-emerald-500 flex items-center justify-center text-base border border-white/15" title="Sesi Aç">🔊</button><button onclick="requestMic2('${r.id}')" class="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-base border border-white/15" title="2. Mikrofon İste">🎤</button>`}
             </div>
-            <div class="text-center text-[10px] text-slate-400 font-semibold">🎧 Kablolu Kulaklık Önerilir • Gürültü Engelleyici Aktif</div>
+            <div class="text-center text-[10px] text-slate-400 font-semibold">🎧 Kablolu Kulaklık Önerilir${(onMic1 || onMic2) ? ' • Gürültü Engelleyici Aktif' : ''}</div>
           </div>
         </div>
       `, true);
 
+      let _sendingChat = false;
       const sendLiveChat = async () => {
+        if (_sendingChat) return;
         const inp = document.getElementById('liveChatIn');
         const txt = inp ? inp.value.trim() : ''; if (!txt || !me) return;
         if ((r.mutedUsers || []).includes(me.id)) { showToast('Bu yayında susturuldun!', 'error'); return; }
+        _sendingChat = true;
+        setTimeout(() => { _sendingChat = false; }, 250);
         inp.value = '';
         const msgObj = { id: 'lc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5), userId: me.id, text: txt, time: 'Şimdi', createdAt: Date.now() };
         r.messages = r.messages || [];
         r.messages.push(msgObj);
         const box = document.getElementById('liveChatBox');
-        if (box) {
+        if (box && !box.querySelector(`[data-msg-id="${msgObj.id}"]`)) {
           const row = document.createElement('div');
+          row.dataset.msgId = msgObj.id;
           row.className = 'bg-black/35 backdrop-blur-sm rounded-xl px-2.5 py-1 w-fit max-w-full';
           row.innerHTML = `<strong class="text-orange-400">${escapeHtml(me.displayName)}:</strong> <span class="text-slate-100">${escapeHtml(txt)}</span>`;
           box.appendChild(row);
@@ -4367,7 +4492,7 @@
       };
       const lcb = document.getElementById('liveChatBox'); if (lcb) lcb.scrollTop = lcb.scrollHeight;
       document.getElementById('liveChatSend').onclick = sendLiveChat;
-      document.getElementById('liveChatIn').onkeydown = (e) => { if (e.key === 'Enter') sendLiveChat(); };
+      document.getElementById('liveChatIn').onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); sendLiveChat(); } };
       lucide.createIcons();
     }
 
@@ -4414,10 +4539,24 @@
     function approveMic2(rid, uid) {
       const r = state.liveRooms.find(x => x.id === rid), me = getCurrentUser(); if (!r || !uid || !me) return;
       if (r.mic1UserId !== me.id) { showToast('2. Mikrofona yalnızca 1. Mikrofondaki kişi onay verebilir!', 'error'); return; }
-      r.mic2UserId = uid; r.mic2PendingRequests = r.mic2PendingRequests.filter(x => x !== uid);
-      saveState(); showToast(`${getUser(uid).displayName} 2. Mikrofona alındı!`, 'success'); renderLiveRoomModal();
+      r.mic2PendingRequests = (r.mic2PendingRequests || []).filter(x => x !== uid);
+      r.mic2Invites = r.mic2Invites || [];
+      if (!r.mic2Invites.includes(uid)) r.mic2Invites.push(uid);
+      r.mic2InviteFrom = me.id;
+      if (WebRTCClient.ws && WebRTCClient.ws.readyState === 1) {
+        WebRTCClient.ws.send(JSON.stringify({ type: 'mic2-invite', roomId: rid, targetUserId: uid, fromUserId: me.id }));
+      }
+      saveState(); showToast(`${getUser(uid).displayName} kullanıcısına mikrofon daveti gönderildi, onayı bekleniyor.`, 'info'); renderLiveRoomModal();
     }
-    function removeMic2(rid) { const r = state.liveRooms.find(x => x.id === rid); if (r) { r.mic2UserId = null; saveState(); renderLiveRoomModal(); } }
+    function removeMic2(rid) {
+      const r = state.liveRooms.find(x => x.id === rid), me = getCurrentUser();
+      if (!r) return;
+      if (me && r.mic2UserId === me.id) WebRTCClient.disableMic();
+      r.mic2UserId = null;
+      saveState();
+      showToast('2. Mikrofondan inildi.', 'info');
+      renderLiveRoomModal();
+    }
     function toggleLiveMod(rid, uid) {
       const r = state.liveRooms.find(x => x.id === rid); if (!r || !uid) return;
       if (r.moderators.includes(uid)) r.moderators = r.moderators.filter(x => x !== uid); else r.moderators.push(uid);
@@ -4881,19 +5020,23 @@
       pushNotification(targetUid, `${me.displayName} seni canlı yayında 2. Mikrofona davet etti!`, '🎙️', 'live');
       saveState(); showToast('2. Mikrofon daveti gönderildi! Karşı tarafın onayı bekleniyor.', 'info'); renderLiveRoomModal();
     }
-    function acceptMic2Invite(rid) {
+    async function acceptMic2Invite(rid) {
       const r = state.liveRooms.find(x => x.id === rid), me = getCurrentUser();
       if (!r || !me) return;
       r.mic2Invites = (r.mic2Invites || []).filter(id => id !== me.id);
+      r.micQueue = (r.micQueue || []).filter(id => id !== me.id);
       r.mic2UserId = me.id;
-      WebRTCClient.enableMic();
+      WebRTCClient.unlockAudio();
+      await WebRTCClient.enableMic();
       saveState(); showToast('2. Mikrofona çıktın!', 'success'); renderLiveRoomModal();
     }
     function declineMic2Invite(rid) {
       const r = state.liveRooms.find(x => x.id === rid), me = getCurrentUser();
       if (!r || !me) return;
       r.mic2Invites = (r.mic2Invites || []).filter(id => id !== me.id);
-      saveState(); showToast('2. Mikrofon daveti reddedildi.', 'info'); renderLiveRoomModal();
+      r.micQueue = (r.micQueue || []).filter(id => id !== me.id);
+      r.mic2PendingRequests = (r.mic2PendingRequests || []).filter(id => id !== me.id);
+      saveState(); showToast('Mikrofon daveti reddedildi ve sıradan ayrıldın.', 'info'); renderLiveRoomModal();
     }
     function openMiniProfileModal(uid) {
       const u = getUser(uid), me = getCurrentUser();
@@ -5702,29 +5845,46 @@
       const me = getCurrentUser();
       const visibleList = (Array.isArray(playlistIds) && playlistIds.length) ? playlistIds : state.performances.filter(x => !isBlocked(x.ownerId) && (!x.isPrivate || (me && (x.ownerId === me.id || (x.partners||[]).includes(me.id) || (x.invitedUserIds||[]).includes(me.id))))).map(x => x.id);
       if (!visibleList.includes(p.id)) visibleList.unshift(p.id);
-      const baseVocalOffset = typeof p.latencyOffsetSec === 'number' ? p.latencyOffsetSec : 0.09;
+      const baseVocalOffset = (typeof p.latencyOffsetSec === 'number' ? p.latencyOffsetSec : 0.09) - (typeof p.recStartBackingTime === 'number' ? p.recStartBackingTime : 0);
       activePlayerState = { pid: p.id, playlist: visibleList, duration: dur, currentTime: 0, isPlaying: true, vocalOffset: baseVocalOffset };
       p.listens = (p.listens || 0) + 1; saveState();
       if (typeof p.musicVolume === 'number') AudioEngine.setMusicVolume(p.musicVolume);
-      AudioEngine.startBackingTrack(song, 0);
-      if (p.vocalUrl) {
-        const vp = document.getElementById('kilabVocalPlayer');
-        if (vp) {
-          vp.src = p.vocalUrl;
-          vp.volume = Math.max(0, Math.min(1, typeof p.vocalVolume === 'number' ? Math.min(1, p.vocalVolume / 1.45) : 1.0));
-          vp.onloadedmetadata = () => { try { vp.currentTime = Math.min(baseVocalOffset, Math.max(0, (vp.duration || 1) - 0.1)); } catch (e) {} };
-          vp.play().catch(() => {});
-        }
+      const vp = document.getElementById('kilabVocalPlayer');
+      const partnerEls = [];
+      if (p.vocalUrl && vp) {
+        vp.src = p.vocalUrl;
+        vp.volume = Math.max(0, Math.min(1, typeof p.vocalVolume === 'number' ? Math.min(1, p.vocalVolume / 1.45) : 1.0));
+        vp.load();
       }
       (Array.isArray(p.partnerVocals) ? p.partnerVocals : []).forEach((pv, idx) => {
         if (!pv || !pv.vocalUrl) return;
-        const pvOffset = typeof pv.latencyOffsetSec === 'number' ? pv.latencyOffsetSec : baseVocalOffset;
+        const pvOffset = (typeof pv.latencyOffsetSec === 'number' ? pv.latencyOffsetSec : 0.09) - (typeof pv.recStartBackingTime === 'number' ? pv.recStartBackingTime : 0);
         const a = document.createElement('audio');
         a.id = 'kilabPartnerVocal_' + idx; a.className = 'kilab-partner-vocal'; a.playsInline = true; a.src = pv.vocalUrl;
         a.dataset.offset = String(pvOffset);
         a.volume = Math.max(0, Math.min(1, typeof pv.vocalVolume === 'number' ? Math.min(1, pv.vocalVolume / 1.45) : 1.0));
-        a.onloadedmetadata = () => { try { a.currentTime = Math.min(pvOffset, Math.max(0, (a.duration || 1) - 0.1)); } catch (e) {} };
-        document.body.appendChild(a); a.play().catch(() => {});
+        document.body.appendChild(a);
+        a.load();
+        partnerEls.push({ el: a, offset: pvOffset });
+      });
+      const waitReady = (el) => new Promise(res => {
+        if (!el || !el.src || el.readyState >= 2) return res();
+        const done = () => { el.removeEventListener('canplay', done); el.removeEventListener('error', done); res(); };
+        el.addEventListener('canplay', done);
+        el.addEventListener('error', done);
+        setTimeout(done, 1500);
+      });
+      Promise.all([waitReady(vp), ...partnerEls.map(x => waitReady(x.el))]).then(() => {
+        if (!activePlayerState || activePlayerState.pid !== p.id) return;
+        AudioEngine.startBackingTrack(song, 0);
+        if (p.vocalUrl && vp) {
+          try { if (baseVocalOffset > 0 && isFinite(vp.duration)) vp.currentTime = Math.min(baseVocalOffset, Math.max(0, vp.duration - 0.1)); } catch (e) {}
+          vp.play().catch(() => {});
+        }
+        partnerEls.forEach(({ el, offset }) => {
+          try { if (offset > 0 && isFinite(el.duration)) el.currentTime = Math.min(offset, Math.max(0, el.duration - 0.1)); } catch (e) {}
+          el.play().catch(() => {});
+        });
       });
       const owner = getUser(p.ownerId);
       const partnerU = (p.mode === 'duet' && p.partners && p.partners.length) ? getUser(p.partners[0]) : null;

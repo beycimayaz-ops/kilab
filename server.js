@@ -54,6 +54,15 @@ function getClientIp(req) {
   return ip;
 }
 
+function isIpOrDeviceBanned(ip, deviceId) {
+  if (!sharedState) return false;
+  const ips = Array.isArray(sharedState.bannedIPs) ? sharedState.bannedIPs : [];
+  const devs = Array.isArray(sharedState.bannedDevices) ? sharedState.bannedDevices : [];
+  if (ip && ips.includes(ip)) return true;
+  if (deviceId && devs.includes(deviceId)) return true;
+  return false;
+}
+
 function recordUserNetwork(u, ip, deviceId) {
   if (!u) return;
   if (ip) {
@@ -481,10 +490,10 @@ app.get('/api/health', async (req, res) => {
 app.post('/api/auth/register', rateLimit(15, 60000), async (req, res) => {
   await cloudLoadPromise;
   const ip = getClientIp(req);
-  if (sharedState && Array.isArray(sharedState.bannedIPs) && ip && sharedState.bannedIPs.includes(ip)) {
-    return res.status(403).json({ ok: false, error: 'Bu IP adresi platformdan engellenmiştir.' });
-  }
   const { email, password, displayName, username, deviceId } = req.body || {};
+  if (isIpOrDeviceBanned(ip, deviceId)) {
+    return res.status(403).json({ ok: false, error: 'Bu IP adresi veya cihaz platformdan süresiz olarak engellenmiştir.' });
+  }
   const cleanEmail = String(email || '').trim().toLowerCase();
   const cleanPass = String(password || '');
   if (!cleanEmail || !cleanEmail.includes('@') || !cleanPass) {
@@ -589,10 +598,10 @@ app.post('/api/auth/register', rateLimit(15, 60000), async (req, res) => {
 app.post('/api/auth/login', rateLimit(20, 60000), async (req, res) => {
   await cloudLoadPromise;
   const ip = getClientIp(req);
-  if (sharedState && Array.isArray(sharedState.bannedIPs) && ip && sharedState.bannedIPs.includes(ip)) {
-    return res.status(403).json({ ok: false, error: 'Bu IP adresi platformdan engellenmiştir.' });
-  }
   const { email, password, deviceId } = req.body || {};
+  if (isIpOrDeviceBanned(ip, deviceId)) {
+    return res.status(403).json({ ok: false, error: 'Bu IP adresi veya cihaz platformdan süresiz olarak engellenmiştir.' });
+  }
   const cleanEmail = String(email || '').trim().toLowerCase();
   const cleanPass = String(password || '');
   if (!sharedState || !Array.isArray(sharedState.users)) {
@@ -1466,6 +1475,9 @@ app.get('/api/public-state', async (req, res) => {
   const viewerId = req.query.viewerId ? String(req.query.viewerId) : null;
   const deviceId = req.query.deviceId ? String(req.query.deviceId) : null;
   const ip = getClientIp(req);
+  if (isIpOrDeviceBanned(ip, deviceId)) {
+    return res.status(403).json({ ok: false, banned: true, ipBanned: true, error: 'Bu IP adresi veya cihaz platformdan süresiz olarak engellenmiştir.' });
+  }
   if (viewerId && sharedState && Array.isArray(sharedState.users)) {
     const vu = sharedState.users.find(u => u.id === viewerId);
     if (vu && (ip || deviceId)) {
@@ -1493,6 +1505,9 @@ app.post('/api/state', async (req, res) => {
   const viewerId = req.body.viewerId || null;
 
   const fromAdmin = req.body.fromAdmin === true;
+  if (!fromAdmin && isIpOrDeviceBanned(ip, req.body.deviceId || null)) {
+    return res.status(403).json({ ok: false, banned: true, ipBanned: true, error: 'IP veya cihaz engelli.' });
+  }
   const delUserSet = new Set((sharedState && sharedState.deletedUserIds) || []);
   if (sharedState && Array.isArray(sharedState.users) && Array.isArray(incoming.users)) {
     const prevUsersMap = new Map(sharedState.users.map(u => [u.id, u]));
@@ -1618,8 +1633,14 @@ app.post('/api/state', async (req, res) => {
       incoming.songs = [...incSongs, ...preservedSongs];
     }
     incoming.deletedSongIds = Array.from(delSongSet);
+    const delPerfSet = new Set([
+      ...(Array.isArray(sharedState.deletedPerfIds) ? sharedState.deletedPerfIds : []),
+      ...(Array.isArray(incoming.deletedPerfIds) ? incoming.deletedPerfIds : []),
+      ...(Array.isArray(incoming._deletedPerfIds) ? incoming._deletedPerfIds : [])
+    ].filter(Boolean));
+    incoming.deletedPerfIds = Array.from(delPerfSet).slice(-2000);
     if (Array.isArray(sharedState.performances)) {
-      const incPerfs = Array.isArray(incoming.performances) ? incoming.performances : [];
+      const incPerfs = (Array.isArray(incoming.performances) ? incoming.performances : []).filter(p => p && p.id && !delPerfSet.has(p.id));
       const prevPerfMap = new Map(sharedState.performances.map(p => [p.id, p]));
       const incPerfIds = new Set(incPerfs.map(p => p && p.id).filter(Boolean));
       incoming.performances = incPerfs.map(p => {
@@ -1651,7 +1672,7 @@ app.post('/api/state', async (req, res) => {
         };
       });
       for (const prevP of sharedState.performances) {
-        if (prevP && prevP.id && !incPerfIds.has(prevP.id) && !(incoming._deletedPerfIds || []).includes(prevP.id)) {
+        if (prevP && prevP.id && !incPerfIds.has(prevP.id) && !delPerfSet.has(prevP.id)) {
           incoming.performances.push(prevP);
         }
       }

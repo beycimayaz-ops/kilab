@@ -508,9 +508,17 @@
       if (Date.now() - lastLocalWriteAt < 2500) return;
       try {
         const devId = (() => { try { return localStorage.getItem('kilab_device_id') || ''; } catch (e) { return ''; } })();
-        const vid = state.currentUserId ? ('?viewerId=' + encodeURIComponent(state.currentUserId) + (devId ? '&deviceId=' + encodeURIComponent(devId) : '')) : '';
-        const res = await fetch('/api/public-state' + vid);
+        const qs = new URLSearchParams();
+        if (state.currentUserId) qs.set('viewerId', state.currentUserId);
+        if (devId) qs.set('deviceId', devId);
+        const res = await fetch('/api/public-state' + (qs.toString() ? '?' + qs.toString() : ''));
         const data = await res.json();
+        if (res.status === 403 || (data && (data.ipBanned || data.banned))) {
+          state.currentUserId = null;
+          try { localStorage.removeItem(SESSION_KEY); } catch (e) {}
+          document.body.innerHTML = `<div class="min-h-screen bg-[#09090b] text-white flex items-center justify-center p-6 text-center"><div class="max-w-md glass rounded-3xl p-8 border border-rose-500/40 space-y-4"><div class="text-5xl">🚫</div><h1 class="text-xl font-black text-rose-400">Erişim Engellendi</h1><p class="text-sm text-slate-300">${escapeHtml((data && data.error) || 'Bu IP adresi veya cihaz platformdan süresiz olarak engellenmiştir.')}</p></div></div>`;
+          return;
+        }
         if (data && data.ok && data.state) {
           applyRemoteState(data.state);
           safeRenderPreservingInputs();
@@ -1151,7 +1159,7 @@
       _micSourceConnected: false, _vocalBusConnected: false,
       analyser: null, dryGain: null, wetGain: null, delayNode: null, delayFeedback: null,
       convolverNode: null, compressorNode: null, reverbGain: null, eqLowFilter: null, eqHighFilter: null,
-      monitorEnabled: false, noiseSuppressionEnabled: false, wiredHeadphoneMode: false, _deviceChangeBound: false, currentEffect: 'studio', reverbPct: 22, delayPct: 6,
+      monitorEnabled: false, noiseSuppressionEnabled: true, wiredHeadphoneMode: false, _deviceChangeBound: false, noiseGateGain: null, _noiseGateTimer: null, currentEffect: 'studio', reverbPct: 22, delayPct: 6,
       micVolume: 1.45, musicVolume: 0.85, roomMasterVolume: 1.0, synthTimer: null, audioEl: null, musicGain: null, musicMediaSrc: null, masterMixLimiter: null,
 
       _activateAudioSession() {
@@ -1328,7 +1336,9 @@
           this.micMonoSumGain.channelCountMode = 'explicit';
           this.micMonoSumGain.channelInterpretation = 'speakers';
         } catch (e) {}
-        this.highPassFilter = ctx.createBiquadFilter(); this.highPassFilter.type = 'highpass'; this.highPassFilter.frequency.value = this.noiseSuppressionEnabled ? 75 : 25;
+        this.highPassFilter = ctx.createBiquadFilter(); this.highPassFilter.type = 'highpass'; this.highPassFilter.frequency.value = this.noiseSuppressionEnabled ? 140 : 25;
+        this.noiseGateGain = ctx.createGain(); this.noiseGateGain.gain.value = 1.0;
+        this.micPreAnalyser = ctx.createAnalyser(); this.micPreAnalyser.fftSize = 256;
         this.micInputGain = ctx.createGain(); this.micInputGain.gain.value = Math.max(0.1, this.micVolume * 1.3);
         this.analyser = ctx.createAnalyser(); this.analyser.fftSize = 512;
         this.eqLowFilter = ctx.createBiquadFilter(); this.eqLowFilter.type = 'lowshelf'; this.eqLowFilter.frequency.value = 220;
@@ -1350,7 +1360,10 @@
 
         this.micSource.connect(this.micMonoSumGain);
         this.micMonoSumGain.connect(this.highPassFilter);
-        this.highPassFilter.connect(this.micInputGain);
+        this.highPassFilter.connect(this.micPreAnalyser);
+        this.micPreAnalyser.connect(this.noiseGateGain);
+        this.noiseGateGain.connect(this.micInputGain);
+        this._startNoiseGateLoop();
         this.micInputGain.connect(this.eqLowFilter);
         this.eqLowFilter.connect(this.eqPresenceFilter);
         this.eqPresenceFilter.connect(this.eqHighFilter);
@@ -1543,10 +1556,34 @@
           if (typeof a.setSinkId === 'function' && devId) a.setSinkId(devId).catch(() => {});
         });
       },
+      _startNoiseGateLoop() {
+        if (this._noiseGateTimer) { clearInterval(this._noiseGateTimer); this._noiseGateTimer = null; }
+        const buf = new Float32Array(256);
+        this._noiseGateTimer = setInterval(() => {
+          if (!this.ctx || !this.noiseGateGain || !this.micPreAnalyser || !this.hasLiveMicTrack()) return;
+          if (!this.noiseSuppressionEnabled) {
+            this.noiseGateGain.gain.setTargetAtTime(1.0, this.ctx.currentTime, 0.02);
+            return;
+          }
+          try {
+            this.micPreAnalyser.getFloatTimeDomainData(buf);
+            let sum = 0;
+            for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+            const rms = Math.sqrt(sum / buf.length);
+            const db = 20 * Math.log10(Math.max(rms, 1e-6));
+            // Suppress ambient noise below -43 dBFS while keeping speech/singing crystal clear
+            const target = db < -43 ? 0.03 : 1.0;
+            this.noiseGateGain.gain.setTargetAtTime(target, this.ctx.currentTime, db < -43 ? 0.06 : 0.008);
+          } catch (e) {}
+        }, 30);
+      },
       async toggleNoiseSuppression() {
         this.noiseSuppressionEnabled = !this.noiseSuppressionEnabled;
         if (this.highPassFilter && this.ctx) {
-          this.highPassFilter.frequency.setTargetAtTime(this.noiseSuppressionEnabled ? 75 : 25, this.ctx.currentTime, 0.03);
+          this.highPassFilter.frequency.setTargetAtTime(this.noiseSuppressionEnabled ? 140 : 25, this.ctx.currentTime, 0.03);
+        }
+        if (this.noiseGateGain && this.ctx && !this.noiseSuppressionEnabled) {
+          this.noiseGateGain.gain.setTargetAtTime(1.0, this.ctx.currentTime, 0.02);
         }
         if (this.micStream) {
           const useEc = (!!activeLiveRoomId || !!activeVoiceRoomId) && !this.wiredHeadphoneMode;
@@ -1674,22 +1711,27 @@
           if (/^https?:\/\//i.test(url)) el.crossOrigin = 'anonymous';
           else el.removeAttribute('crossorigin');
           el.muted = false;
+          const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
           const scaledMusic = Math.min(1.25, this.musicVolume);
           this.ensureBuses();
-          if (!el._kilabGainWired) {
-            try {
-              this.musicGain = ctx.createGain();
-              this.musicGain.gain.value = scaledMusic;
-              const elSrc = ctx.createMediaElementSource(el);
-              this.musicMediaSrc = elSrc;
-              elSrc.connect(this.musicGain);
-              this.musicGain.connect(ctx.destination);
-              el._kilabGainWired = true;
-            } catch (ge) {}
-          } else if (this.musicGain) {
-            this.musicGain.gain.setTargetAtTime(scaledMusic, ctx.currentTime, 0.02);
+          // On iOS (especially with Lightning-to-3.5mm adapters), wiring <audio> via createMediaElementSource often silences output when mic is active.
+          // Keep native <audio> output on iOS outside live-room music hosting!
+          if (!isIOS || activeLiveRoomId) {
+            if (!el._kilabGainWired) {
+              try {
+                this.musicGain = ctx.createGain();
+                this.musicGain.gain.value = scaledMusic;
+                const elSrc = ctx.createMediaElementSource(el);
+                this.musicMediaSrc = elSrc;
+                elSrc.connect(this.musicGain);
+                this.musicGain.connect(ctx.destination);
+                el._kilabGainWired = true;
+              } catch (ge) {}
+            } else if (this.musicGain) {
+              this.musicGain.gain.setTargetAtTime(scaledMusic, ctx.currentTime, 0.02);
+            }
+            this.ensureMixRouting();
           }
-          this.ensureMixRouting();
           el.volume = el._kilabGainWired ? 1.0 : Math.max(0, Math.min(1, scaledMusic));
           el.onended = () => {
             if (typeof catalogPreviewSongId !== 'undefined' && catalogPreviewSongId) {
@@ -2536,7 +2578,7 @@
               <button onclick="openShareInviteModal('perf', '${p.id}')" class="px-3 py-2 rounded-full bg-kilab-card border border-kilab-border text-xs font-bold hover:border-orange-400">📩 Mesajla Gönder</button>
               ${isMyPerf && p.isPrivate ? `<button onclick="openInviteToPerfModal('${p.id}')" class="px-3 py-2 rounded-full bg-slate-700 text-xs font-bold">Davet Gönder</button>` : ''}
               ${canPinPerf ? `<button onclick="togglePinPerf('${p.id}')" class="px-2.5 py-2 rounded-full bg-kilab-card border border-kilab-border text-xs">${isPinned ? 'Sabiti Kaldır' : '📌 Sabitle'}</button>` : ''}
-              ${(isMyPerf || hasSitePerm(me, 'canDeletePerfs')) ? `<button onclick="deletePerformanceManual('${p.id}')" class="px-2.5 py-2 rounded-full bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs" title="Kaydı Manuel Sil">🗑️</button>` : ''}
+              ${(isMyPerf || (me && (p.partners || []).includes(me.id)) || hasSitePerm(me, 'canDeletePerfs')) ? `<button onclick="deletePerformanceManual('${p.id}')" class="px-2.5 py-2 rounded-full bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs" title="Kaydı Kalıcı Sil">🗑️</button>` : ''}
             </div>
           </div>
 
@@ -3032,6 +3074,7 @@
                   <label class="flex justify-between items-center"><span>Delay: <strong id="postDelVal">${AudioEngine.delayPct}%</strong></span><input id="postDelSlider" type="range" min="0" max="100" value="${AudioEngine.delayPct}" oninput="updateStudioPostMastering({delayPct: Number(this.value)})" class="w-28 accent-slate-300"/></label>
                   <label class="flex justify-between items-center"><span>🎤 Vokal Sesi: <strong id="postVocVolVal">${Math.round((AudioEngine.micVolume||1.45)*100)}%</strong></span><input id="postVocVolSlider" type="range" min="0" max="200" value="${Math.round((AudioEngine.micVolume||1.45)*100)}" oninput="updateStudioPostMastering({micVolume: this.value/100})" class="w-28 accent-orange-500"/></label>
                   <label class="flex justify-between items-center"><span>🎵 Müzik Sesi: <strong id="postMusVolVal">${Math.round((AudioEngine.musicVolume||0.85)*100)}%</strong></span><input id="postMusVolSlider" type="range" min="0" max="125" value="${Math.round((AudioEngine.musicVolume||0.85)*100)}" oninput="updateStudioPostMastering({musicVolume: this.value/100})" class="w-28 accent-emerald-400"/></label>
+                  <label class="sm:col-span-2 flex justify-between items-center pt-1 border-t border-white/10"><span>⏱️ Senkron İnce Ayar: <strong id="postSyncVal">${Math.round(((studioState&&studioState.userSyncOffsetSec)||0)*1000)} ms</strong></span><input id="postSyncSlider" type="range" min="-1500" max="1500" step="25" value="${Math.round(((studioState&&studioState.userSyncOffsetSec)||0)*1000)}" oninput="if(studioState){studioState.userSyncOffsetSec=Number(this.value)/1000;} document.getElementById('postSyncVal').textContent=this.value+' ms';" class="w-36 accent-sky-400"/></label>
                 </div>
               </div>
               <div class="flex flex-wrap gap-2">
@@ -3472,7 +3515,7 @@
         } catch (e) {}
       }
       updateStudioPostChainParams();
-      const offset = studioState.latencyOffsetSec || 0.09;
+      const offset = (studioState.latencyOffsetSec || 0.12) - (studioState.recStartBackingTime || 0) + (studioState.userSyncOffsetSec || 0);
       aud.currentTime = Math.min(offset, Math.max(0, (aud.duration || 1) - 0.1));
       if (AudioEngine.resolveBackingUrl(studioState.song)) AudioEngine.startBackingTrack(studioState.song, 0);
       syncStudioPartnerVocals('play', 0);
@@ -3722,7 +3765,7 @@
         };
 
         const ba = hasBackingUrl ? document.getElementById('kilabBackingAudio') : null;
-        if (!hasBackingUrl || (ba && ba.readyState >= 3 && !ba.paused)) {
+        if (!hasBackingUrl) {
           await startRecSynced();
         } else if (ba) {
           let recTriggered = false;
@@ -3732,8 +3775,12 @@
             if (studioState && isFinite(ba.currentTime)) studioState.elapsed = ba.currentTime || 0;
             startRecSynced();
           };
-          ba.addEventListener('playing', triggerOnce, { once: true });
-          ba.addEventListener('error', triggerOnce, { once: true });
+          if (!ba.paused && ba.readyState >= 3 && ba.currentTime > 0.02) {
+            triggerOnce();
+          } else {
+            ba.addEventListener('playing', () => setTimeout(triggerOnce, 40), { once: true });
+            ba.addEventListener('error', triggerOnce, { once: true });
+          }
         } else {
           await startRecSynced();
         }
@@ -3889,7 +3936,7 @@
         id: 'p' + Date.now(), songId: studioState.song.id, mode: studioState.mode,
         ownerId: me.id, partners: [], isPrivate, invitedUserIds: [],
         effect: studioState.effect, reverbLevel: AudioEngine.reverbPct, delayLevel: AudioEngine.delayPct,
-        vocalVolume: AudioEngine.micVolume, musicVolume: AudioEngine.musicVolume, latencyOffsetSec: studioState.latencyOffsetSec || 0.09, recStartBackingTime: studioState.recStartBackingTime || 0,
+        vocalVolume: AudioEngine.micVolume, musicVolume: AudioEngine.musicVolume, latencyOffsetSec: studioState.latencyOffsetSec || 0.12, recStartBackingTime: studioState.recStartBackingTime || 0, userSyncOffsetSec: studioState.userSyncOffsetSec || 0,
         vocalSegments: studioState.vocalSegments || [], duetPart: studioState.duetPart || '1',
         vocalUrl, duration: fullDur, recordedDuration: recDur,
         caption: cap, createdAtMs: Date.now(), createdAt: formatExactTimeTR(Date.now()), listens: 1, likes: [], favorites: [], gifts: 0, comments: []
@@ -4401,7 +4448,7 @@
                 <button onclick="pauseLiveKaraokePlayback('${r.id}')" class="px-2.5 py-1.5 rounded-xl bg-amber-600/80 text-[11px] font-bold shrink-0">⏸</button>
                 <button onclick="closeLiveSongPlayback('${r.id}')" class="px-2.5 py-1.5 rounded-xl bg-rose-600/80 text-[11px] font-bold shrink-0">⏹</button>
               </div>
-              <div id="liveLyricsBox" class="h-32 sm:h-40 overflow-y-auto text-center text-sm text-slate-300 space-y-1.5 px-3 py-2 rounded-xl bg-black/30 scroll-smooth select-none">
+              <div id="liveLyricsBox" class="h-20 sm:h-24 overflow-y-auto text-center text-xs sm:text-sm text-slate-300 space-y-1 px-2.5 py-1.5 rounded-xl bg-black/30 scroll-smooth select-none">
                 ${(song.lyrics && song.lyrics.length) ? song.lyrics.map((l, idx) => {
                   const isChorus = /nakarat|chorus/i.test(l.text || '');
                   const pColor = isChorus ? 'text-amber-300' : (l.part === '2' ? 'text-sky-300' : (l.part === 'both' ? 'text-emerald-300' : 'text-orange-300'));
@@ -5845,8 +5892,8 @@
       const me = getCurrentUser();
       const visibleList = (Array.isArray(playlistIds) && playlistIds.length) ? playlistIds : state.performances.filter(x => !isBlocked(x.ownerId) && (!x.isPrivate || (me && (x.ownerId === me.id || (x.partners||[]).includes(me.id) || (x.invitedUserIds||[]).includes(me.id))))).map(x => x.id);
       if (!visibleList.includes(p.id)) visibleList.unshift(p.id);
-      const baseVocalOffset = (typeof p.latencyOffsetSec === 'number' ? p.latencyOffsetSec : 0.09) - (typeof p.recStartBackingTime === 'number' ? p.recStartBackingTime : 0);
-      activePlayerState = { pid: p.id, playlist: visibleList, duration: dur, currentTime: 0, isPlaying: true, vocalOffset: baseVocalOffset };
+      const baseVocalOffset = (typeof p.latencyOffsetSec === 'number' ? p.latencyOffsetSec : 0.12) - (typeof p.recStartBackingTime === 'number' ? p.recStartBackingTime : 0) + (typeof p.userSyncOffsetSec === 'number' ? p.userSyncOffsetSec : 0);
+      activePlayerState = { pid: p.id, songTitle: song.title, artist: song.artist || '', playlist: visibleList, duration: dur, currentTime: 0, isPlaying: true, vocalOffset: baseVocalOffset };
       p.listens = (p.listens || 0) + 1; saveState();
       if (typeof p.musicVolume === 'number') AudioEngine.setMusicVolume(p.musicVolume);
       const vp = document.getElementById('kilabVocalPlayer');
@@ -5858,7 +5905,7 @@
       }
       (Array.isArray(p.partnerVocals) ? p.partnerVocals : []).forEach((pv, idx) => {
         if (!pv || !pv.vocalUrl) return;
-        const pvOffset = (typeof pv.latencyOffsetSec === 'number' ? pv.latencyOffsetSec : 0.09) - (typeof pv.recStartBackingTime === 'number' ? pv.recStartBackingTime : 0);
+        const pvOffset = (typeof pv.latencyOffsetSec === 'number' ? pv.latencyOffsetSec : 0.12) - (typeof pv.recStartBackingTime === 'number' ? pv.recStartBackingTime : 0) + (typeof pv.userSyncOffsetSec === 'number' ? pv.userSyncOffsetSec : 0);
         const a = document.createElement('audio');
         a.id = 'kilabPartnerVocal_' + idx; a.className = 'kilab-partner-vocal'; a.playsInline = true; a.src = pv.vocalUrl;
         a.dataset.offset = String(pvOffset);
@@ -5877,14 +5924,26 @@
       Promise.all([waitReady(vp), ...partnerEls.map(x => waitReady(x.el))]).then(() => {
         if (!activePlayerState || activePlayerState.pid !== p.id) return;
         AudioEngine.startBackingTrack(song, 0);
-        if (p.vocalUrl && vp) {
-          try { if (baseVocalOffset > 0 && isFinite(vp.duration)) vp.currentTime = Math.min(baseVocalOffset, Math.max(0, vp.duration - 0.1)); } catch (e) {}
-          vp.play().catch(() => {});
+        const baEl = document.getElementById('kilabBackingAudio');
+        const startVocalsLocked = () => {
+          if (!activePlayerState || activePlayerState.pid !== p.id) return;
+          const bTime = (baEl && isFinite(baEl.currentTime)) ? baEl.currentTime : 0;
+          if (p.vocalUrl && vp) {
+            try { if (isFinite(vp.duration)) vp.currentTime = Math.max(0, Math.min(bTime + baseVocalOffset, Math.max(0, vp.duration - 0.08))); } catch (e) {}
+            vp.play().catch(() => {});
+          }
+          partnerEls.forEach(({ el, offset }) => {
+            try { if (isFinite(el.duration)) el.currentTime = Math.max(0, Math.min(bTime + offset, Math.max(0, el.duration - 0.08))); } catch (e) {}
+            el.play().catch(() => {});
+          });
+        };
+        if (baEl && !baEl.paused && baEl.readyState >= 3) {
+          startVocalsLocked();
+        } else if (baEl) {
+          baEl.addEventListener('playing', startVocalsLocked, { once: true });
+        } else {
+          startVocalsLocked();
         }
-        partnerEls.forEach(({ el, offset }) => {
-          try { if (offset > 0 && isFinite(el.duration)) el.currentTime = Math.min(offset, Math.max(0, el.duration - 0.1)); } catch (e) {}
-          el.play().catch(() => {});
-        });
       });
       const owner = getUser(p.ownerId);
       const partnerU = (p.mode === 'duet' && p.partners && p.partners.length) ? getUser(p.partners[0]) : null;
@@ -5894,7 +5953,10 @@
         <div class="space-y-4">
           <div class="flex items-center justify-between gap-2">
             <span class="px-3 py-1 rounded-full bg-orange-500/20 border border-orange-400/40 text-orange-300 text-[11px] font-black">${modeLbl}</span>
-            <button onclick="if(window._playerInterval){clearInterval(window._playerInterval);window._playerInterval=null;} activePlayerState=null; stopPerformancePreview(); closeModal();" class="p-1.5 rounded-full hover:bg-white/10"><i data-lucide="x" class="w-5 h-5"></i></button>
+            <div class="flex items-center gap-1.5">
+              <button onclick="minimizePerformancePlayer()" class="px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-bold" title="Küçült (Altta Çalmaya Devam Et)">⬇ Küçült</button>
+              <button onclick="closePerformancePlayerCompletely()" class="p-1.5 rounded-full hover:bg-white/10" title="Kapat"><i data-lucide="x" class="w-5 h-5"></i></button>
+            </div>
           </div>
           <div class="bg-gradient-to-b from-[#171926] to-[#0a0b12] rounded-3xl p-5 border border-white/10 space-y-4 text-center">
             <div class="flex items-center justify-center gap-3">
@@ -5965,7 +6027,46 @@
           return;
         }
         updatePlayerUI();
-      }, 250);
+        renderKilabMiniPlayerBar();
+      }, 100);
+      renderKilabMiniPlayerBar();
+    }
+    function minimizePerformancePlayer() {
+      closeModal();
+      renderKilabMiniPlayerBar();
+    }
+    function closePerformancePlayerCompletely() {
+      if (window._playerInterval) { clearInterval(window._playerInterval); window._playerInterval = null; }
+      activePlayerState = null;
+      stopPerformancePreview();
+      closeModal();
+      renderKilabMiniPlayerBar();
+    }
+    function renderKilabMiniPlayerBar() {
+      let bar = document.getElementById('kilabMiniPlayerBar');
+      if (!activePlayerState) {
+        if (bar) bar.remove();
+        return;
+      }
+      if (!bar) {
+        bar = document.createElement('div');
+        bar.id = 'kilabMiniPlayerBar';
+        bar.className = 'fixed bottom-16 lg:bottom-4 left-3 right-3 lg:left-64 lg:right-6 z-40 glass rounded-2xl px-3.5 py-2.5 border border-orange-500/40 shadow-2xl flex items-center justify-between gap-3';
+        document.body.appendChild(bar);
+      }
+      bar.innerHTML = `
+        <button onclick="openPerformancePlayerModal('${activePlayerState.pid}', activePlayerState.playlist)" class="flex items-center gap-2.5 min-w-0 text-left flex-1">
+          <span class="w-8 h-8 rounded-xl orange-btn flex items-center justify-center text-sm shrink-0">🎵</span>
+          <div class="min-w-0">
+            <div class="text-xs font-black text-white truncate">${escapeHtml(activePlayerState.songTitle || 'Performans')}</div>
+            <div class="text-[10px] text-orange-300 truncate">${activePlayerState.isPlaying ? '▶ Çalıyor — Açmak için dokun' : '⏸ Duraklatıldı'}</div>
+          </div>
+        </button>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button onclick="togglePlayerPlayPause(); renderKilabMiniPlayerBar();" class="px-3 py-1.5 rounded-full orange-btn text-xs font-black text-white">${activePlayerState.isPlaying ? '⏸' : '▶'}</button>
+          <button onclick="closePerformancePlayerCompletely()" class="w-8 h-8 rounded-full bg-rose-600/80 hover:bg-rose-600 text-xs font-black text-white flex items-center justify-center" title="Tamamen Kapat">✕</button>
+        </div>
+      `;
     }
     function openGroupParticipantsModal(groupPid) {
       const p = state.performances.find(x => x.id === groupPid); if (!p) return;
@@ -6427,8 +6528,13 @@
     }
     function deletePerformanceManual(pid) {
       const m = getCurrentUser(); if (!m) return;
-      state.performances = state.performances.filter(p => !(p.id === pid && (p.ownerId === m.id || hasSitePerm(m, 'canDeletePerfs'))));
-      saveState(); showToast('Kayıt manuel olarak silindi.', 'info'); renderApp();
+      const target = state.performances.find(p => p.id === pid);
+      if (!target) return;
+      const canDel = target.ownerId === m.id || (target.partners || []).includes(m.id) || hasSitePerm(m, 'canDeletePerfs');
+      if (!canDel) { showToast('Bu kaydı silme yetkin yok.', 'error'); return; }
+      state.deletedPerfIds = Array.from(new Set([...(state.deletedPerfIds || []), pid]));
+      state.performances = state.performances.filter(p => p.id !== pid);
+      saveState(); showToast('Kayıt kalıcı olarak silindi.', 'info'); renderApp();
     }
     function openProfileViewersModal() {
       const m = getCurrentUser(); if (!m) return;
@@ -6522,7 +6628,7 @@
     }
     function openPerfSettingsModal(pid) {
       const p = state.performances.find(x => x.id === pid), me = getCurrentUser();
-      if (!p || !me || p.ownerId !== me.id) return;
+      if (!p || !me || (p.ownerId !== me.id && !(p.partners || []).includes(me.id))) return;
       const isPinned = me.pinnedPerfId === p.id;
       openModal(`
         <div class="space-y-3">

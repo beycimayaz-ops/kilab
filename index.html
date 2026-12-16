@@ -679,35 +679,488 @@
     // =========================================================================
     // WEB AUDIO API ENGINE (Reverb, Delay, Compressor, Low-Latency Headphone)
     // =========================================================================
+    // =========================================================================
+    // MODULAR AUDIO ARCHITECTURE NAMESPACES (KILAB v2)
+    // AudioContextManager, AudioDeviceManager, EffectsEngine, VocalEngine,
+    // MusicEngine, AudioMixer, RecordingEngine, SynchronizationEngine,
+    // LiveAudioEngine, DuetAudioEngine, VoiceRoomEngine, AudioDiagnostics
+    // =========================================================================
+    const AudioContextManager = {
+      getContext() { return AudioEngine.ctx || null; },
+      ensure() { return AudioEngine.ensureCtx(); },
+      async resume() {
+        const ctx = AudioEngine.ensureCtx();
+        if (ctx && ctx.state === 'suspended') {
+          try { await ctx.resume(); } catch (e) {}
+        }
+        return ctx;
+      },
+      getStats() {
+        const ctx = AudioEngine.ctx;
+        return {
+          state: ctx ? ctx.state : 'uninitialized',
+          sampleRate: ctx ? ctx.sampleRate : 0,
+          baseLatency: ctx && typeof ctx.baseLatency === 'number' ? Number(ctx.baseLatency.toFixed(4)) : null,
+          outputLatency: ctx && typeof ctx.outputLatency === 'number' ? Number(ctx.outputLatency.toFixed(4)) : null
+        };
+      }
+    };
+
+    const AudioDeviceManager = {
+      _initPromise: null,
+      activeProfile: 'auto',
+      async enumerate() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return { inputs: [], outputs: [] };
+        const devs = await navigator.mediaDevices.enumerateDevices();
+        return {
+          inputs: devs.filter(d => d.kind === 'audioinput'),
+          outputs: devs.filter(d => d.kind === 'audiooutput')
+        };
+      },
+      detectProfile(label) {
+        const l = String(label || '');
+        if (/bluetooth|airpods|buds|freebuds|hands-free|hfp|hsp/i.test(l)) return 'bluetooth';
+        if (/usb|scarlett|focusrite|rode|shure|behringer|condenser|interface/i.test(l)) return 'external';
+        if (/wired|headset|earpods|lightning|jack|external|mikrofon|kulakl/i.test(l)) return 'wired';
+        return AudioEngine.wiredHeadphoneMode ? 'wired' : 'speaker';
+      },
+      getActiveTrackInfo() {
+        const tr = AudioEngine.micStream && AudioEngine.micStream.getAudioTracks ? AudioEngine.micStream.getAudioTracks()[0] : null;
+        if (!tr) return { active: false, label: null, profile: this.activeProfile, settings: null, constraints: null };
+        const settings = typeof tr.getSettings === 'function' ? tr.getSettings() : null;
+        const constraints = typeof tr.getConstraints === 'function' ? tr.getConstraints() : null;
+        this.activeProfile = this.detectProfile(tr.label || '');
+        return { active: true, label: tr.label || 'Default Mic', profile: this.activeProfile, settings, constraints };
+      },
+      async acquireMicWithLock(forWebRTC = false) {
+        if (this._initPromise) return this._initPromise;
+        this._initPromise = AudioEngine._ensureMicPipelineInternal(forWebRTC).finally(() => {
+          this._initPromise = null;
+        });
+        return this._initPromise;
+      },
+      applyOutput(devId) { AudioEngine.applyOutputDevice(devId); }
+    };
+
+    const EffectsEngine = {
+      getCatalog() { return EFFECTS_CATALOG; },
+      setPreset(effectId) { AudioEngine.applyEffect(effectId); },
+      setParams(reverbPct, delayPct) { AudioEngine.applyCustomParams(reverbPct, delayPct); },
+      getState() { return { currentEffect: AudioEngine.currentEffect, reverbPct: AudioEngine.reverbPct, delayPct: AudioEngine.delayPct }; }
+    };
+
+    const VocalEngine = {
+      clipCount: 0,
+      lastPeakDbfs: -96,
+      lastRmsDbfs: -96,
+      _meterBuf: null,
+      getPeakAndRms() {
+        const an = AudioEngine.analyser;
+        if (!an || !AudioEngine.micStream) return { peak: 0, rms: 0, peakDbfs: -96, rmsDbfs: -96, clipping: false };
+        if (!this._meterBuf || this._meterBuf.length !== an.fftSize) {
+          this._meterBuf = new Float32Array(an.fftSize);
+        }
+        if (typeof an.getFloatTimeDomainData === 'function') {
+          an.getFloatTimeDomainData(this._meterBuf);
+          let peak = 0, sumSq = 0;
+          for (let i = 0; i < this._meterBuf.length; i++) {
+            const v = Math.abs(this._meterBuf[i]);
+            if (v > peak) peak = v;
+            sumSq += v * v;
+          }
+          const rms = Math.sqrt(sumSq / this._meterBuf.length);
+          const peakDbfs = peak > 1e-5 ? Math.max(-96, Math.round(20 * Math.log10(peak) * 10) / 10) : -96;
+          const rmsDbfs = rms > 1e-5 ? Math.max(-96, Math.round(20 * Math.log10(rms) * 10) / 10) : -96;
+          const clipping = peak >= 0.985;
+          if (clipping) this.clipCount += 1;
+          this.lastPeakDbfs = peakDbfs;
+          this.lastRmsDbfs = rmsDbfs;
+          return { peak, rms, peakDbfs, rmsDbfs, clipping };
+        }
+        const lvl = AudioEngine.getMicLevel();
+        return { peak: lvl / 100, rms: (lvl * 0.7) / 100, peakDbfs: -20, rmsDbfs: -26, clipping: false };
+      },
+      resetClipCount() { this.clipCount = 0; }
+    };
+
+    const MusicEngine = {
+      play(song, startSec = 0) { AudioEngine.startBackingTrack(song, startSec); },
+      stop() { AudioEngine.stopBackingTrack(); },
+      getCurrentTime() {
+        const el = AudioEngine.audioEl || document.getElementById('kilabBackingAudio');
+        return el ? (Number(el.currentTime) || 0) : 0;
+      },
+      seek(sec) {
+        const el = AudioEngine.audioEl || document.getElementById('kilabBackingAudio');
+        if (el && isFinite(el.duration)) {
+          try { el.currentTime = Math.max(0, Math.min(el.duration - 0.1, Number(sec) || 0)); } catch (e) {}
+        }
+      },
+      async decodeToBuffer(ctx, url) {
+        if (!ctx || !url) return null;
+        try {
+          const res = await fetch(url, { mode: 'cors' });
+          if (!res.ok) return null;
+          const ab = await res.arrayBuffer();
+          return await ctx.decodeAudioData(ab);
+        } catch (e) { return null; }
+      }
+    };
+
+    const AudioMixer = {
+      buses: {
+        backing: { gain: 0.55, muted: false },
+        localMic: { gain: 1.2, muted: false },
+        remoteMicA: { gain: 1.0, muted: false },
+        remoteMicB: { gain: 1.0, muted: false },
+        effectsReturn: { gain: 1.0, muted: false },
+        monitorOut: { gain: 1.0, muted: true },
+        recordOut: { gain: 1.0, muted: false },
+        broadcastOut: { gain: 1.0, muted: false }
+      },
+      setBusGain(busName, value) {
+        if (this.buses[busName]) this.buses[busName].gain = Number(value) || 0;
+      },
+      setBusMute(busName, muted) {
+        if (this.buses[busName]) this.buses[busName].muted = !!muted;
+      },
+      getSnapshot() {
+        this.buses.backing.gain = AudioEngine.musicVolume;
+        this.buses.localMic.gain = AudioEngine.micVolume;
+        this.buses.monitorOut.muted = !AudioEngine.monitorEnabled;
+        this.buses.broadcastOut.gain = AudioEngine.roomMasterVolume;
+        return JSON.parse(JSON.stringify(this.buses));
+      }
+    };
+
+    const RecordingEngine = {
+      segments: [],
+      lastMixdownBlobUrl: null,
+      reset() {
+        this.segments = [];
+        if (this.lastMixdownBlobUrl) {
+          try { URL.revokeObjectURL(this.lastMixdownBlobUrl); } catch (e) {}
+          this.lastMixdownBlobUrl = null;
+        }
+      },
+      addSegment({ startSec, endSec, sourceId = 'localMic', format = 'audio/webm', offsetSec = 0 }) {
+        const start = Math.max(0, Number(startSec) || 0);
+        const end = Math.max(start, Number(endSec) || start);
+        const ctx = AudioContextManager.getContext();
+        const seg = {
+          id: 'seg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+          startSec: Number(start.toFixed(3)),
+          endSec: Number(end.toFixed(3)),
+          durationSec: Number((end - start).toFixed(3)),
+          sourceId,
+          sampleRate: ctx ? ctx.sampleRate : 48000,
+          format,
+          offsetSec: Number((Number(offsetSec) || 0).toFixed(3))
+        };
+        this.segments.push(seg);
+        return seg;
+      },
+      truncateAfter(sec) {
+        const t = Math.max(0, Number(sec) || 0);
+        this.segments = this.segments.filter(s => s.endSec <= t);
+      },
+      encodeWavFromAudioBuffer(buffer) {
+        const numCh = Math.min(2, buffer.numberOfChannels || 1);
+        const sampleRate = buffer.sampleRate;
+        const length = buffer.length * numCh * 2 + 44;
+        const out = new ArrayBuffer(length);
+        const view = new DataView(out);
+        const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
+        writeStr(0, 'RIFF');
+        view.setUint32(4, length - 8, true);
+        writeStr(8, 'WAVE');
+        writeStr(12, 'fmt ');
+        view.setUint32(16, 16, true);
+        view.setUint16(20, 1, true);
+        view.setUint16(22, numCh, true);
+        view.setUint32(24, sampleRate, true);
+        view.setUint32(28, sampleRate * numCh * 2, true);
+        view.setUint16(32, numCh * 2, true);
+        view.setUint16(34, 16, true);
+        writeStr(36, 'data');
+        view.setUint32(40, buffer.length * numCh * 2, true);
+        let offset = 44;
+        const channels = [];
+        for (let ch = 0; ch < numCh; ch++) channels.push(buffer.getChannelData(ch));
+        for (let i = 0; i < buffer.length; i++) {
+          for (let ch = 0; ch < numCh; ch++) {
+            const sample = Math.max(-1, Math.min(1, channels[ch][i]));
+            view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7FFF, true);
+            offset += 2;
+          }
+        }
+        return new Blob([out], { type: 'audio/wav' });
+      },
+      async renderOfflineMixdown({ backingUrl, vocalBlobOrUrl, partnerTracks = [], musicGain = 0.65, vocalGain = 1.0 } = {}) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+        if (!AC || !OAC) return null;
+        const tmpCtx = AudioContextManager.ensure() || new AC();
+        const decodeAny = async (src) => {
+          if (!src) return null;
+          try {
+            let ab;
+            if (src instanceof Blob) ab = await src.arrayBuffer();
+            else {
+              const r = await fetch(src, { mode: 'cors' });
+              if (!r.ok) return null;
+              ab = await r.arrayBuffer();
+            }
+            return await tmpCtx.decodeAudioData(ab);
+          } catch (e) { return null; }
+        };
+        const [backBuf, vocBuf, ...partBufs] = await Promise.all([
+          decodeAny(backingUrl),
+          decodeAny(vocalBlobOrUrl),
+          ...partnerTracks.map(p => decodeAny(p && p.url))
+        ]);
+        const durations = [backBuf ? backBuf.duration : 0, vocBuf ? vocBuf.duration : 0, ...partBufs.map(b => b ? b.duration : 0)];
+        const maxDur = Math.max(1, ...durations);
+        const sr = (backBuf && backBuf.sampleRate) || (vocBuf && vocBuf.sampleRate) || tmpCtx.sampleRate || 48000;
+        const off = new OAC(2, Math.ceil(maxDur * sr), sr);
+        const limiter = off.createDynamicsCompressor();
+        limiter.threshold.value = -1.5;
+        limiter.knee.value = 3;
+        limiter.ratio.value = 12;
+        limiter.attack.value = 0.002;
+        limiter.release.value = 0.1;
+        limiter.connect(off.destination);
+        const addTrack = (buf, gainVal, offsetSec = 0) => {
+          if (!buf) return;
+          const src = off.createBufferSource();
+          src.buffer = buf;
+          const g = off.createGain();
+          g.gain.value = gainVal;
+          src.connect(g);
+          g.connect(limiter);
+          src.start(Math.max(0, offsetSec));
+        };
+        addTrack(backBuf, musicGain, 0);
+        addTrack(vocBuf, vocalGain, 0);
+        partBufs.forEach((b, i) => addTrack(b, vocalGain, (partnerTracks[i] && partnerTracks[i].offsetSec) || 0));
+        const rendered = await off.startRendering();
+        const wavBlob = this.encodeWavFromAudioBuffer(rendered);
+        if (this.lastMixdownBlobUrl) { try { URL.revokeObjectURL(this.lastMixdownBlobUrl); } catch (e) {} }
+        this.lastMixdownBlobUrl = URL.createObjectURL(wavBlob);
+        return { blob: wavBlob, url: this.lastMixdownBlobUrl, duration: maxDur, sampleRate: sr };
+      }
+    };
+
+    const SynchronizationEngine = {
+      clockOffsetMs: 0,
+      lastRttMs: null,
+      duetDriftMs: 0,
+      _syncTimer: null,
+      requestSync(ws) {
+        if (ws && ws.readyState === 1) {
+          ws.send(JSON.stringify({ type: 'time-sync-req', clientTs: Date.now() }));
+        }
+      },
+      handleSyncResponse(msg) {
+        if (!msg || typeof msg.serverTime !== 'number' || typeof msg.clientTs !== 'number') return;
+        const now = Date.now();
+        const rtt = Math.max(0, now - msg.clientTs);
+        this.lastRttMs = rtt;
+        const estimatedServerNow = msg.serverTime + rtt / 2;
+        this.clockOffsetMs = Math.round(estimatedServerNow - now);
+      },
+      getServerNow() { return Date.now() + this.clockOffsetMs; },
+      getAuthoritativeSongPosition(room) {
+        if (!room) return 0;
+        if (room.isPlaying && room.songStartedAt) {
+          return Math.max(0, (this.getServerNow() - Number(room.songStartedAt)) / 1000);
+        }
+        return Number(room.currentTime || 0);
+      },
+      startPeriodicSync(ws) {
+        this.stopPeriodicSync();
+        this.requestSync(ws);
+        this._syncTimer = setInterval(() => this.requestSync(ws), 15000);
+      },
+      stopPeriodicSync() {
+        if (this._syncTimer) { clearInterval(this._syncTimer); this._syncTimer = null; }
+      }
+    };
+
+    const LiveAudioEngine = {
+      isMusicHost(room, user) {
+        return !!(room && user && room.musicHostId && room.musicHostId === user.id);
+      },
+      getActiveParticipants() { return Object.keys(WebRTCClient.peers || {}); }
+    };
+
+    const DuetAudioEngine = {
+      async exportMixdown(perf, song) {
+        if (!perf || !song || !song.audioUrl) return null;
+        return await RecordingEngine.renderOfflineMixdown({
+          backingUrl: song.audioUrl,
+          vocalBlobOrUrl: perf.vocalUrl || null,
+          partnerTracks: (perf.partnerVocals || []).map(p => ({ url: p.vocalUrl, offsetSec: 0 })),
+          musicGain: 0.65,
+          vocalGain: 1.0
+        });
+      }
+    };
+
+    const VoiceRoomEngine = {
+      getSeatCount() { return 8; },
+      getPeerCount() { return Object.keys(WebRTCClient.peers || {}).length; }
+    };
+
+    const AudioDiagnostics = {
+      _rtcStatsCache: [],
+      async collectRtcStats() {
+        const out = [];
+        for (const [peerId, pc] of Object.entries(WebRTCClient.peers || {})) {
+          const item = { peerId, iceState: pc.iceConnectionState, connectionState: pc.connectionState, rttMs: null, jitterMs: null, packetsLost: 0, bitrateKbps: null };
+          try {
+            if (typeof pc.getStats === 'function') {
+              const stats = await pc.getStats();
+              stats.forEach(r => {
+                if (r.type === 'candidate-pair' && r.state === 'succeeded' && typeof r.currentRoundTripTime === 'number') {
+                  item.rttMs = Math.round(r.currentRoundTripTime * 1000);
+                }
+                if ((r.type === 'inbound-rtp' || r.type === 'remote-inbound-rtp') && r.kind === 'audio') {
+                  if (typeof r.jitter === 'number') item.jitterMs = Math.round(r.jitter * 1000);
+                  if (typeof r.packetsLost === 'number') item.packetsLost += r.packetsLost;
+                }
+              });
+            }
+          } catch (e) {}
+          out.push(item);
+        }
+        this._rtcStatsCache = out;
+        return out;
+      },
+      async buildReport() {
+        const rtcPeers = await this.collectRtcStats();
+        const rm = (typeof activeLiveRoomId !== 'undefined' && activeLiveRoomId && typeof state !== 'undefined')
+          ? (state.liveRooms || []).find(x => x.id === activeLiveRoomId)
+          : null;
+        return {
+          timestamp: new Date().toISOString(),
+          userAgent: navigator.userAgent,
+          audioContext: AudioContextManager.getStats(),
+          device: AudioDeviceManager.getActiveTrackInfo(),
+          vocalMeters: VocalEngine.getPeakAndRms(),
+          clippingCount: VocalEngine.clipCount,
+          effects: EffectsEngine.getState(),
+          mixerBuses: AudioMixer.getSnapshot(),
+          sync: {
+            clockOffsetMs: SynchronizationEngine.clockOffsetMs,
+            lastRttMs: SynchronizationEngine.lastRttMs,
+            duetDriftMs: SynchronizationEngine.duetDriftMs,
+            songPositionSec: rm ? SynchronizationEngine.getAuthoritativeSongPosition(rm) : MusicEngine.getCurrentTime()
+          },
+          recording: {
+            segmentCount: RecordingEngine.segments.length,
+            segments: RecordingEngine.segments
+          },
+          webrtc: {
+            roomId: WebRTCClient.roomId,
+            micMuted: WebRTCClient.micMuted,
+            peerCount: rtcPeers.length,
+            peers: rtcPeers
+          }
+        };
+      }
+    };
+
+    async function openAudioDiagnosticsModal() {
+      const rep = await AudioDiagnostics.buildReport();
+      activeSubModal = 'audio_diag';
+      const jsonText = JSON.stringify(rep, null, 2);
+      openModal(`
+        <div class="space-y-3">
+          <div class="flex justify-between items-center">
+            <h3 class="font-black text-base">🛠️ Ses Tanılama (AudioDiagnostics)</h3>
+            <button onclick="closeModal()" class="p-1.5 rounded-full hover:bg-white/10"><i data-lucide="x" class="w-5 h-5"></i></button>
+          </div>
+          <div class="grid grid-cols-2 gap-2 text-[11px]">
+            <div class="bg-kilab-surface p-2.5 rounded-xl border border-kilab-border">
+              <div class="text-slate-400">AudioContext</div>
+              <div class="font-bold text-emerald-300">${escapeHtml(rep.audioContext.state)} (${rep.audioContext.sampleRate || '-'} Hz)</div>
+              <div class="text-[10px] text-slate-400">Base: ${rep.audioContext.baseLatency ?? '-'}s | Out: ${rep.audioContext.outputLatency ?? '-'}s</div>
+            </div>
+            <div class="bg-kilab-surface p-2.5 rounded-xl border border-kilab-border">
+              <div class="text-slate-400">Aktif Cihaz (${escapeHtml(rep.device.profile)})</div>
+              <div class="font-bold text-orange-300 truncate">${escapeHtml(rep.device.label || 'Mikrofon Kapalı')}</div>
+              <div class="text-[10px] text-slate-400">Peak: ${rep.vocalMeters.peakDbfs} dBFS | Clip: ${rep.clippingCount}</div>
+            </div>
+            <div class="bg-kilab-surface p-2.5 rounded-xl border border-kilab-border">
+              <div class="text-slate-400">Senkronizasyon</div>
+              <div class="font-bold text-sky-300">Offset: ${rep.sync.clockOffsetMs} ms</div>
+              <div class="text-[10px] text-slate-400">RTT: ${rep.sync.lastRttMs ?? '-'} ms | Poz: ${rep.sync.songPositionSec.toFixed(2)}s</div>
+            </div>
+            <div class="bg-kilab-surface p-2.5 rounded-xl border border-kilab-border">
+              <div class="text-slate-400">WebRTC & Kayıt</div>
+              <div class="font-bold text-purple-300">Peer: ${rep.webrtc.peerCount} | Segment: ${rep.recording.segmentCount}</div>
+              <div class="text-[10px] text-slate-400">Oda: ${escapeHtml(rep.webrtc.roomId || 'Yok')}</div>
+            </div>
+          </div>
+          <textarea id="audioDiagJsonArea" readonly rows="8" class="w-full bg-slate-950 border border-kilab-border rounded-xl p-2.5 text-[10px] font-mono text-emerald-300">${escapeHtml(jsonText)}</textarea>
+          <div class="flex gap-2">
+            <button onclick="openAudioDiagnosticsModal()" class="flex-1 py-2 rounded-xl bg-kilab-surface border border-kilab-border text-xs font-bold">🔄 Yenile</button>
+            <button onclick="(function(){const el=document.getElementById('audioDiagJsonArea'); if(el){navigator.clipboard&&navigator.clipboard.writeText(el.value); showToast('Tanılama raporu kopyalandı!','success');}})()" class="flex-1 py-2 rounded-xl bg-sky-600/80 hover:bg-sky-600 text-xs font-bold text-white">📋 Kopyala</button>
+            <button onclick="(function(){const el=document.getElementById('audioDiagJsonArea'); if(!el)return; const b=new Blob([el.value],{type:'application/json'}); const u=URL.createObjectURL(b); const a=document.createElement('a'); a.href=u; a.download='kilab-audio-diagnostics.json'; a.click(); setTimeout(()=>URL.revokeObjectURL(u),1000);})()" class="flex-1 py-2 rounded-xl orange-btn text-xs font-bold text-white">⬇️ JSON İndir</button>
+          </div>
+        </div>
+      `);
+      lucide.createIcons();
+    }
+    window.addEventListener('keydown', (ev) => {
+      if (ev.ctrlKey && ev.shiftKey && (ev.key === 'D' || ev.key === 'd')) {
+        ev.preventDefault();
+        openAudioDiagnosticsModal();
+      }
+    });
+
     const AudioEngine = {
       ctx: null, micStream: null, micSource: null, micInputGain: null, micMonitorGain: null, webrtcDest: null,
       analyser: null, dryGain: null, wetGain: null, delayNode: null, delayFeedback: null,
       convolverNode: null, compressorNode: null, reverbGain: null, eqLowFilter: null, eqHighFilter: null,
-      monitorEnabled: false, noiseSuppressionEnabled: true, wiredHeadphoneMode: true, currentEffect: 'studio', reverbPct: 22, delayPct: 6,
-      micVolume: 1.0, musicVolume: 0.7, synthTimer: null, audioEl: null, musicGain: null,
+      monitorEnabled: false, noiseSuppressionEnabled: true, wiredHeadphoneMode: false, currentEffect: 'studio', reverbPct: 22, delayPct: 6,
+      micVolume: 1.2, musicVolume: 0.55, roomMasterVolume: 1.0, synthTimer: null, audioEl: null, musicGain: null, musicMediaSrc: null, masterMixLimiter: null,
 
       ensureCtx() {
         if (!this.ctx) {
           const AC = window.AudioContext || window.webkitAudioContext;
           if (!AC) return null;
-          try { this.ctx = new AC({ latencyHint: 'interactive' }); }
+          try { this.ctx = new AC({ latencyHint: 'balanced' }); }
           catch (e) { this.ctx = new AC(); }
         }
         if (this.ctx.state === 'suspended') { this.ctx.resume().catch(() => {}); }
         return this.ctx;
       },
 
-      buildImpulse(ctx, duration = 1.8, decay = 2.6) {
+      buildImpulse(ctx, duration = 1.9, decay = 2.8) {
         const rate = ctx.sampleRate, len = Math.floor(rate * duration);
+        const preDelay = Math.floor(rate * 0.014);
         const buf = ctx.createBuffer(2, len, rate);
         for (let ch = 0; ch < 2; ch++) {
           const d = buf.getChannelData(ch);
-          for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay);
+          let lp = 0;
+          for (let i = 0; i < len; i++) {
+            if (i < preDelay) { d[i] = 0; continue; }
+            const t = (i - preDelay) / Math.max(1, len - preDelay);
+            const white = (Math.random() * 2 - 1) * Math.pow(1 - t, decay);
+            // Warm high-frequency damping so reverb never sounds metallic/harsh
+            lp = lp * 0.62 + white * 0.38;
+            d[i] = lp * (ch === 0 ? 1.0 : 0.96);
+          }
         }
         return buf;
       },
 
       async ensureMicPipeline(forWebRTC = false) {
+        return AudioDeviceManager.acquireMicWithLock(forWebRTC);
+      },
+      async _ensureMicPipelineInternal(forWebRTC = false) {
         const ctx = this.ensureCtx();
         if (!ctx) return null;
         if (ctx.state === 'suspended') { try { await ctx.resume(); } catch (e) {} }
@@ -720,7 +1173,7 @@
               const isWired = (lbl) => /wired|headset|earpods|usb|lightning|jack|external|mikrofon|kulakl/i.test(lbl || '') && !/bluetooth|airpods|buds|freebuds/i.test(lbl || '');
               if (!preferredMicId) {
                 const wiredIn = devs.find(d => d.kind === 'audioinput' && isWired(d.label));
-                if (wiredIn && wiredIn.deviceId) preferredMicId = wiredIn.deviceId;
+                if (wiredIn && wiredIn.deviceId) { preferredMicId = wiredIn.deviceId; this.wiredHeadphoneMode = true; }
               }
               if (!preferredOutId) {
                 const wiredOut = devs.find(d => d.kind === 'audiooutput' && isWired(d.label));
@@ -732,7 +1185,7 @@
           const ns = this.noiseSuppressionEnabled !== false;
           const useEc = forWebRTC && !this.wiredHeadphoneMode;
           const useAgc = forWebRTC && !this.wiredHeadphoneMode && ns;
-          const audioConstraints = { echoCancellation: useEc, noiseSuppression: ns, autoGainControl: useAgc, channelCount: 1, latency: 0, sampleRate: 48000 };
+          const audioConstraints = { echoCancellation: useEc, noiseSuppression: ns, autoGainControl: useAgc, channelCount: 1 };
           if (preferredMicId) audioConstraints.deviceId = { ideal: preferredMicId };
           try {
             this.micStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
@@ -743,42 +1196,83 @@
               this.micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
             }
           }
+          // Post-permission check: protect Bluetooth A2DP stereo quality & detect wired headsets accurately
+          if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices && this.micStream) {
+            try {
+              const postDevs = await navigator.mediaDevices.enumerateDevices();
+              const activeTrack = this.micStream.getAudioTracks()[0];
+              const activeLbl = (activeTrack && activeTrack.label) || '';
+              const isBt = (lbl) => /bluetooth|airpods|buds|freebuds|hands-free|hfp|hsp/i.test(lbl || '');
+              const isWired = (lbl) => /wired|headset|earpods|usb|lightning|jack|external|mikrofon|kulakl/i.test(lbl || '') && !isBt(lbl);
+              if (isWired(activeLbl)) {
+                this.wiredHeadphoneMode = true;
+                if (activeTrack && typeof activeTrack.applyConstraints === 'function') {
+                  try { await activeTrack.applyConstraints({ echoCancellation: false, autoGainControl: false, noiseSuppression: ns }); } catch (ce) {}
+                }
+              } else if (!this.selectedMicId && isBt(activeLbl)) {
+                // Bluetooth mic forces OS into 8-16kHz HFP mono mode (ruining ALL audio!).
+                // If a non-Bluetooth mic exists, switch input to it so headphones stay in 48kHz A2DP Stereo!
+                const nonBtIn = postDevs.find(d => d.kind === 'audioinput' && d.deviceId && !isBt(d.label) && !/communications/i.test(d.label));
+                if (nonBtIn) {
+                  try {
+                    const altStream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: nonBtIn.deviceId }, echoCancellation: forWebRTC, noiseSuppression: ns, autoGainControl: forWebRTC && ns, channelCount: 1 } });
+                    this.micStream.getTracks().forEach(t => { try { t.stop(); } catch (se) {} });
+                    this.micStream = altStream;
+                    this.selectedMicId = nonBtIn.deviceId;
+                    if (typeof showToast === 'function') showToast('🎧 Bluetooth ses kalitesini korumak için cihaz mikrofonu seçildi!', 'info');
+                  } catch (ae) {}
+                }
+              }
+            } catch (pe) {}
+          }
+          ['micSource','highPassFilter','micInputGain','eqLowFilter','eqPresenceFilter','eqHighFilter','compressorNode','analyser','convolverNode','reverbFilter','reverbGain','dryGain','wetGain','delayNode','delayFeedback','micMonitorGain','masterMixLimiter'].forEach(k => {
+            if (this[k]) { try { this[k].disconnect(); } catch (de) {} }
+          });
           this.micSource = ctx.createMediaStreamSource(this.micStream);
-          this.highPassFilter = ctx.createBiquadFilter(); this.highPassFilter.type = 'highpass'; this.highPassFilter.frequency.value = (this.noiseSuppressionEnabled !== false) ? 115 : 25;
-          this.micInputGain = ctx.createGain(); this.micInputGain.gain.value = Math.max(0, this.micVolume * 1.45);
+          this.highPassFilter = ctx.createBiquadFilter(); this.highPassFilter.type = 'highpass'; this.highPassFilter.frequency.value = (this.noiseSuppressionEnabled !== false) ? 105 : 25;
+          this.micInputGain = ctx.createGain(); this.micInputGain.gain.value = Math.max(0, this.micVolume * 1.65);
           this.analyser = ctx.createAnalyser(); this.analyser.fftSize = 256;
           this.eqLowFilter = ctx.createBiquadFilter(); this.eqLowFilter.type = 'lowshelf'; this.eqLowFilter.frequency.value = 220;
-          this.eqHighFilter = ctx.createBiquadFilter(); this.eqHighFilter.type = 'highshelf'; this.eqHighFilter.frequency.value = 3400;
-          this.compressorNode = ctx.createDynamicsCompressor(); this.compressorNode.threshold.value = -18; this.compressorNode.knee.value = 12; this.compressorNode.ratio.value = 3.5; this.compressorNode.attack.value = 0.004; this.compressorNode.release.value = 0.14;
+          this.eqPresenceFilter = ctx.createBiquadFilter(); this.eqPresenceFilter.type = 'peaking'; this.eqPresenceFilter.frequency.value = 2800; this.eqPresenceFilter.Q.value = 1.0; this.eqPresenceFilter.gain.value = 1.0;
+          this.eqHighFilter = ctx.createBiquadFilter(); this.eqHighFilter.type = 'highshelf'; this.eqHighFilter.frequency.value = 3800;
+          this.compressorNode = ctx.createDynamicsCompressor(); this.compressorNode.threshold.value = -20; this.compressorNode.knee.value = 12; this.compressorNode.ratio.value = 3.2; this.compressorNode.attack.value = 0.004; this.compressorNode.release.value = 0.14;
           this.convolverNode = ctx.createConvolver(); this.convolverNode.buffer = this.buildImpulse(ctx);
+          this.reverbFilter = ctx.createBiquadFilter(); this.reverbFilter.type = 'lowpass'; this.reverbFilter.frequency.value = 4200;
           this.reverbGain = ctx.createGain();
           this.dryGain = ctx.createGain();
           this.wetGain = ctx.createGain();
           this.delayNode = ctx.createDelay(1.0);
           this.delayFeedback = ctx.createGain();
-          this.micMonitorGain = ctx.createGain(); this.micMonitorGain.gain.value = this.monitorEnabled ? this.micVolume : 0;
-          this.webrtcDest = ctx.createMediaStreamDestination();
+          this.micMonitorGain = ctx.createGain(); this.micMonitorGain.gain.value = this.monitorEnabled ? Math.min(1.5, this.micVolume) : 0;
+          this.masterMixLimiter = ctx.createDynamicsCompressor(); this.masterMixLimiter.threshold.value = -2; this.masterMixLimiter.knee.value = 6; this.masterMixLimiter.ratio.value = 4; this.masterMixLimiter.attack.value = 0.005; this.masterMixLimiter.release.value = 0.15;
+          if (!this.webrtcDest) this.webrtcDest = ctx.createMediaStreamDestination();
 
           this.micSource.connect(this.highPassFilter);
           this.highPassFilter.connect(this.micInputGain);
           this.micInputGain.connect(this.eqLowFilter);
-          this.eqLowFilter.connect(this.eqHighFilter);
+          this.eqLowFilter.connect(this.eqPresenceFilter);
+          this.eqPresenceFilter.connect(this.eqHighFilter);
           this.eqHighFilter.connect(this.compressorNode);
           this.compressorNode.connect(this.analyser);
           this.analyser.connect(this.dryGain);
           this.dryGain.connect(this.micMonitorGain);
-          this.dryGain.connect(this.webrtcDest);
+          this.dryGain.connect(this.masterMixLimiter);
           this.analyser.connect(this.convolverNode);
-          this.convolverNode.connect(this.reverbGain);
+          this.convolverNode.connect(this.reverbFilter);
+          this.reverbFilter.connect(this.reverbGain);
           this.reverbGain.connect(this.micMonitorGain);
-          this.reverbGain.connect(this.webrtcDest);
+          this.reverbGain.connect(this.masterMixLimiter);
           this.analyser.connect(this.delayNode);
           this.delayNode.connect(this.delayFeedback);
           this.delayFeedback.connect(this.delayNode);
           this.delayNode.connect(this.wetGain);
           this.wetGain.connect(this.micMonitorGain);
-          this.wetGain.connect(this.webrtcDest);
+          this.wetGain.connect(this.masterMixLimiter);
+          this.masterMixLimiter.connect(this.webrtcDest);
           this.micMonitorGain.connect(ctx.destination);
+          if (this.musicWebrtcGain && this.musicMediaSrc) {
+            try { this.musicWebrtcGain.disconnect(); this.musicWebrtcGain.connect(this.masterMixLimiter); } catch (me) {}
+          }
           this.applyEffect(this.currentEffect || 'studio');
         }
         return this.webrtcDest ? this.webrtcDest.stream : this.micStream;
@@ -824,17 +1318,18 @@
       },
       setMicVolume(v) {
         this.micVolume = Math.max(0, Math.min(2.0, Number(v)));
-        if (this.ctx && this.micInputGain) this.micInputGain.gain.setTargetAtTime(this.micVolume * 1.45, this.ctx.currentTime, 0.02);
-        if (this.ctx && this.micMonitorGain && this.monitorEnabled) this.micMonitorGain.gain.setTargetAtTime(this.micVolume, this.ctx.currentTime, 0.02);
+        if (this.ctx && this.micInputGain) this.micInputGain.gain.setTargetAtTime(this.micVolume * 1.65, this.ctx.currentTime, 0.02);
+        if (this.ctx && this.micMonitorGain && this.monitorEnabled) this.micMonitorGain.gain.setTargetAtTime(Math.min(1.5, this.micVolume), this.ctx.currentTime, 0.02);
       },
 
       setMusicVolume(v) {
         this.musicVolume = Math.max(0, Math.min(1.5, Number(v)));
+        const scaled = this.musicVolume * 0.65;
         if (this.audioEl) {
-          try { this.audioEl.volume = Math.max(0, Math.min(1, this.musicVolume)); } catch (e) {}
+          try { this.audioEl.volume = this.audioEl._kilabGainWired ? 1.0 : Math.max(0, Math.min(1, scaled)); } catch (e) {}
         }
-        if (this.ctx && this.musicGain) this.musicGain.gain.setTargetAtTime(this.musicVolume, this.ctx.currentTime, 0.02);
-        if (this.ctx && this.musicWebrtcGain) this.musicWebrtcGain.gain.setTargetAtTime(Math.min(1.0, this.musicVolume * 0.85), this.ctx.currentTime, 0.02);
+        if (this.ctx && this.musicGain) this.musicGain.gain.setTargetAtTime(scaled, this.ctx.currentTime, 0.02);
+        if (this.ctx && this.musicWebrtcGain) this.musicWebrtcGain.gain.setTargetAtTime(scaled, this.ctx.currentTime, 0.02);
       },
 
       stopMicStream() {
@@ -909,19 +1404,21 @@
           if (/^https?:\/\//i.test(url)) el.crossOrigin = 'anonymous';
           else el.removeAttribute('crossorigin');
           el.muted = false;
-          el.volume = Math.max(0, Math.min(1, this.musicVolume));
+          const scaledMusic = this.musicVolume * 0.65;
           if (!el._kilabGainWired) {
             try {
               this.musicGain = ctx.createGain();
-              this.musicGain.gain.value = this.musicVolume;
+              this.musicGain.gain.value = scaledMusic;
               const elSrc = ctx.createMediaElementSource(el);
+              this.musicMediaSrc = elSrc;
               elSrc.connect(this.musicGain);
               this.musicGain.connect(ctx.destination);
               el._kilabGainWired = true;
             } catch (ge) {}
           } else if (this.musicGain) {
-            this.musicGain.gain.setTargetAtTime(this.musicVolume, ctx.currentTime, 0.02);
+            this.musicGain.gain.setTargetAtTime(scaledMusic, ctx.currentTime, 0.02);
           }
+          el.volume = el._kilabGainWired ? 1.0 : Math.max(0, Math.min(1, scaledMusic));
           el.onended = () => {
             if (typeof catalogPreviewSongId !== 'undefined' && catalogPreviewSongId) {
               catalogPreviewSongId = null;
@@ -934,14 +1431,22 @@
           const attachToWebRTC = () => {
             try {
               if (!this.webrtcDest || !activeLiveRoomId) return;
-              const capStream = el.captureStream ? el.captureStream() : (el.mozCaptureStream ? el.mozCaptureStream() : null);
-              if (capStream && capStream.getAudioTracks().length) {
-                if (this.musicWebrtcSrc) { try { this.musicWebrtcSrc.disconnect(); } catch (e) {} }
-                this.musicWebrtcSrc = ctx.createMediaStreamSource(capStream);
+              if (this.musicWebrtcGain) { try { this.musicWebrtcGain.disconnect(); } catch (e) {} }
+              if (this.musicMediaSrc && el._kilabGainWired) {
                 this.musicWebrtcGain = ctx.createGain();
-                this.musicWebrtcGain.gain.value = Math.min(1.0, Math.max(0.15, this.musicVolume * 0.85));
-                this.musicWebrtcSrc.connect(this.musicWebrtcGain);
-                this.musicWebrtcGain.connect(this.webrtcDest);
+                this.musicWebrtcGain.gain.value = this.musicVolume * 0.65;
+                this.musicMediaSrc.connect(this.musicWebrtcGain);
+                this.musicWebrtcGain.connect(this.masterMixLimiter || this.webrtcDest);
+              } else {
+                const capStream = el.captureStream ? el.captureStream() : (el.mozCaptureStream ? el.mozCaptureStream() : null);
+                if (capStream && capStream.getAudioTracks().length) {
+                  if (this.musicWebrtcSrc) { try { this.musicWebrtcSrc.disconnect(); } catch (e) {} }
+                  this.musicWebrtcSrc = ctx.createMediaStreamSource(capStream);
+                  this.musicWebrtcGain = ctx.createGain();
+                  this.musicWebrtcGain.gain.value = Math.min(1.0, Math.max(0.15, this.musicVolume * 0.85));
+                  this.musicWebrtcSrc.connect(this.musicWebrtcGain);
+                  this.musicWebrtcGain.connect(this.webrtcDest);
+                }
               }
             } catch (e) {}
           };
@@ -1000,15 +1505,40 @@
       localStream: null,
       roomId: null,
       micMuted: false,
-      async renegotiateAll() {
+      tuneOpusSdp(sdp) {
+        if (!sdp) return sdp;
+        const m = sdp.match(/a=rtpmap:(\d+) opus\/48000\/2/i);
+        if (!m) return sdp;
+        const pt = m[1];
+        const fmtpRe = new RegExp(`a=fmtp:${pt} ([^\r\n]+)`, 'i');
+        if (fmtpRe.test(sdp)) {
+          return sdp.replace(fmtpRe, (_, params) => {
+            const cleaned = params.replace(/;?(stereo|sprop-stereo|maxaveragebitrate|maxplaybackrate|useinbandfec)=[^;\r\n]*/gi, '').replace(/^;|;$/g, '');
+            return `a=fmtp:${pt} ${cleaned ? cleaned + ';' : ''}minptime=10;useinbandfec=1;stereo=1;sprop-stereo=1;maxaveragebitrate=128000;maxplaybackrate=48000`;
+          });
+        }
+        return sdp.replace(m[0], `${m[0]}\r\na=fmtp:${pt} minptime=10;useinbandfec=1;stereo=1;sprop-stereo=1;maxaveragebitrate=128000;maxplaybackrate=48000`);
+      },
+      setRoomMasterVolume(v) {
+        AudioEngine.roomMasterVolume = Math.max(0, Math.min(1.5, Number(v)));
+        document.querySelectorAll('audio[id^="rtc_audio_"]').forEach(a => {
+          try { a.volume = Math.max(0, Math.min(1, AudioEngine.roomMasterVolume)); } catch (e) {}
+        });
+      },
+      async renegotiateAll(attempt = 0) {
         if (!this.ws || this.ws.readyState !== 1) return;
+        let needsRetry = false;
         for (const [remoteId, pc] of Object.entries(this.peers)) {
           try {
-            if (pc.signalingState !== 'stable') continue;
+            if (pc.signalingState !== 'stable') { needsRetry = true; continue; }
             const offer = await pc.createOffer({ offerToReceiveAudio: true });
+            offer.sdp = this.tuneOpusSdp(offer.sdp);
             await pc.setLocalDescription(offer);
             this.ws.send(JSON.stringify({ type: 'webrtc-offer', targetPeerId: remoteId, offer }));
           } catch (e) {}
+        }
+        if (needsRetry && attempt < 4) {
+          setTimeout(() => this.renegotiateAll(attempt + 1), 450);
         }
       },
       async enableMic() {
@@ -1062,7 +1592,12 @@
           return;
         }
         this.micMuted = !this.micMuted;
-        this.localStream.getAudioTracks().forEach(t => t.enabled = !this.micMuted);
+        this.localStream.getAudioTracks().forEach(t => { t.enabled = !this.micMuted; });
+        if (AudioEngine.micInputGain && AudioEngine.ctx) {
+          try {
+            AudioEngine.micInputGain.gain.setTargetAtTime(this.micMuted ? 0 : Math.max(0.1, AudioEngine.micVolume * 1.45), AudioEngine.ctx.currentTime, 0.02);
+          } catch (e) {}
+        }
         showToast(this.micMuted ? 'Mikrofonun kapatıldı.' : 'Mikrofonun açıldı!', 'info');
       },
       async joinRoom(roomId, withMic = false) {
@@ -1075,14 +1610,21 @@
           const wsProto = location.protocol === 'https:' ? 'wss://' : 'ws://';
           this.ws = new WebSocket(wsProto + location.host);
           this.ws.onopen = () => {
-            this.ws.send(JSON.stringify({ type: 'join-room', roomId }));
+            const me = typeof getCurrentUser === 'function' ? getCurrentUser() : null;
+            this.ws.send(JSON.stringify({ type: 'join-room', roomId, userId: me ? me.id : null }));
+            SynchronizationEngine.startPeriodicSync(this.ws);
           };
           this.ws.onmessage = async (ev) => {
             try {
               const msg = JSON.parse(ev.data);
+              if (msg.type === 'time-sync-res') {
+                SynchronizationEngine.handleSyncResponse(msg);
+                return;
+              }
               if (msg.type === 'peer-joined' && msg.peerId) {
                 const pc = this.createPeer(msg.peerId, true);
                 const offer = await pc.createOffer({ offerToReceiveAudio: true });
+                offer.sdp = this.tuneOpusSdp(offer.sdp);
                 await pc.setLocalDescription(offer);
                 this.ws.send(JSON.stringify({ type: 'webrtc-offer', targetPeerId: msg.peerId, offer }));
               } else if (msg.type === 'webrtc-offer' && msg.fromPeerId) {
@@ -1092,6 +1634,7 @@
                 }
                 await pc.setRemoteDescription(new RTCSessionDescription(msg.offer));
                 const answer = await pc.createAnswer();
+                answer.sdp = this.tuneOpusSdp(answer.sdp);
                 await pc.setLocalDescription(answer);
                 this.ws.send(JSON.stringify({ type: 'webrtc-answer', targetPeerId: msg.fromPeerId, answer }));
               } else if (msg.type === 'webrtc-answer' && msg.fromPeerId) {
@@ -1103,11 +1646,26 @@
               } else if (msg.type === 'peer-left' && msg.peerId) {
                 if (this.peers[msg.peerId]) { this.peers[msg.peerId].close(); delete this.peers[msg.peerId]; }
               } else if (msg.type === 'sync-playback') {
+                const me = getCurrentUser();
+                const rm = activeLiveRoomId ? state.liveRooms.find(x => x.id === activeLiveRoomId) : null;
+                if (rm) {
+                  rm.songId = msg.songId || rm.songId;
+                  rm.isPlaying = !!msg.playing;
+                  rm.currentTime = Number(msg.currentTime || 0);
+                  rm.musicHostId = msg.musicHostId || rm.musicHostId || null;
+                }
+                const isMusicHost = me && msg.musicHostId && msg.musicHostId === me.id;
                 if (msg.playing && msg.songId) {
-                  const song = getSong(msg.songId);
-                  AudioEngine.startBackingTrack(song, msg.currentTime || 0);
+                  liveElapsedSec = Number(msg.currentTime || 0);
+                  if (isMusicHost) {
+                    AudioEngine.startBackingTrack(getSong(msg.songId), liveElapsedSec);
+                  } else {
+                    AudioEngine.stopBackingTrack();
+                  }
+                  if (typeof startLiveLyricsSyncTimer === 'function') startLiveLyricsSyncTimer();
                 } else {
                   AudioEngine.stopBackingTrack();
+                  if (typeof liveLyricsTimer !== 'undefined' && liveLyricsTimer) { clearInterval(liveLyricsTimer); liveLyricsTimer = null; }
                 }
               }
             } catch (e) {}
@@ -1152,7 +1710,12 @@
           if (AudioEngine.selectedOutId && typeof aud.setSinkId === 'function') {
             aud.setSinkId(AudioEngine.selectedOutId).catch(() => {});
           }
-          aud.play().catch(() => {});
+          aud.play().catch(() => {
+            if (!window.__kilabAudioBlockedNotified) {
+              window.__kilabAudioBlockedNotified = true;
+              showToast('🔊 Sesi duymak için ekrana dokun veya "Sesi Aç" butonuna bas!', 'info');
+            }
+          });
         };
         this.peers[remoteId] = pc;
         return pc;
@@ -1170,12 +1733,13 @@
           a.play().catch(() => {});
         });
       },
-      sendSyncPlayback(songId, playing, currentTime = 0) {
+      sendSyncPlayback(songId, playing, currentTime = 0, musicHostId = null) {
         if (this.ws && this.ws.readyState === 1) {
-          this.ws.send(JSON.stringify({ type: 'sync-playback', songId, playing, currentTime }));
+          this.ws.send(JSON.stringify({ type: 'sync-playback', songId, playing, currentTime, musicHostId }));
         }
       },
       leaveRoom() {
+        SynchronizationEngine.stopPeriodicSync();
         Object.keys(this.peers).forEach(id => {
           try { this.peers[id].close(); } catch (e) {}
           const el = document.getElementById('rtc_audio_' + id);
@@ -1442,7 +2006,7 @@
     function renderExplore(container) {
       const q = (state.searchQuery || '').toLowerCase().trim();
       const filteredSongs = state.songs.filter(s => !q || s.title.toLowerCase().includes(q) || s.artist.toLowerCase().includes(q));
-      const matchedUsers = state.users.filter(u => !isBlocked(u.id) && (!q || u.displayName.toLowerCase().includes(q) || u.username.toLowerCase().includes(q)));
+      const matchedUsers = state.users.filter(u => !u.frozenAt && !isBlocked(u.id) && (!q || u.displayName.toLowerCase().includes(q) || u.username.toLowerCase().includes(q)));
       const publicPerfs = state.performances.filter(p => !p.isPrivate && !isBlocked(p.ownerId));
       // Auto ranking by listens + likes, plus admin featured!
       const autoRanked = [...publicPerfs].sort((a, b) => (b.listens + b.likes.length * 10) - (a.listens + a.likes.length * 10));
@@ -1783,7 +2347,7 @@
       if (!dd) return;
       const clean = (q || '').trim().toLowerCase();
       if (!clean) { dd.classList.add('hidden'); dd.innerHTML = ''; return; }
-      const users = (state.users || []).filter(u => !isBlocked(u.id) && (u.displayName.toLowerCase().includes(clean) || u.username.toLowerCase().includes(clean)));
+      const users = (state.users || []).filter(u => !u.frozenAt && !isBlocked(u.id) && (u.displayName.toLowerCase().includes(clean) || u.username.toLowerCase().includes(clean)));
       const songs = (state.songs || []).filter(sg => sg.title.toLowerCase().includes(clean) || sg.artist.toLowerCase().includes(clean));
       const perfs = (state.performances || []).filter(p => !isBlocked(p.ownerId) && ((p.caption || '').toLowerCase().includes(clean) || getSong(p.songId).title.toLowerCase().includes(clean)));
       dd.classList.remove('hidden');
@@ -1864,8 +2428,12 @@
         showToast('Tarayıcınız ses cihazı listelemeyi desteklemiyor.', 'info'); return;
       }
       activeSubModal = 'audio_dev';
-      try { await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e) {}
+      let tmpStream = null;
+      if (!AudioEngine.micStream) {
+        try { tmpStream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e) {}
+      }
       const devs = await navigator.mediaDevices.enumerateDevices();
+      if (tmpStream) { tmpStream.getTracks().forEach(t => { try { t.stop(); } catch (e) {} }); }
       const ins = devs.filter(d => d.kind === 'audioinput');
       const outs = devs.filter(d => d.kind === 'audiooutput');
       openModal(`
@@ -1897,6 +2465,7 @@
             <button onclick="runQuickMicHeadsetTest(this)" class="flex-1 py-2.5 rounded-xl bg-emerald-600/80 hover:bg-emerald-600 text-xs font-bold text-white">🎙️ 3sn Ses & Kulaklık Testi</button>
             <button id="saveAudioDevBtn" class="flex-1 py-2.5 rounded-xl orange-btn text-xs font-bold text-white">Cihazı Uygula</button>
           </div>
+          <button onclick="openAudioDiagnosticsModal()" class="w-full py-1.5 rounded-xl bg-kilab-surface hover:bg-white/5 border border-kilab-border text-[11px] font-semibold text-slate-400">🛠️ Gelişmiş Ses Tanılama (Ctrl+Shift+D)</button>
         </div>
       `);
       lucide.createIcons();
@@ -2236,8 +2805,10 @@
       if (!studioState || !studioState.song) return;
       const target = Math.max(0, Number(sec) || 0);
       studioState.vocalSegments = (studioState.vocalSegments || []).filter(s => s.end <= target);
+      RecordingEngine.truncateAfter(target);
       if (studioState.currentSegStart !== null && studioState.currentSegStart < target) {
         studioState.vocalSegments.push({ start: studioState.currentSegStart, end: target });
+        RecordingEngine.addSegment({ startSec: studioState.currentSegStart, endSec: target, sourceId: 'localMic' });
       }
       studioState.elapsed = target;
       studioState.currentSegStart = studioState.isRecording && !studioState.isPaused ? target : null;
@@ -2252,6 +2823,7 @@
       if (!studioState) return;
       if (studioState.currentSegStart !== null && studioState.elapsed > studioState.currentSegStart) {
         studioState.vocalSegments.push({ start: studioState.currentSegStart, end: studioState.elapsed });
+        RecordingEngine.addSegment({ startSec: studioState.currentSegStart, endSec: studioState.elapsed, sourceId: 'localMic' });
         studioState.currentSegStart = null;
       }
       if (studioState.recorder && studioState.recorder.state !== 'inactive') {
@@ -2276,9 +2848,11 @@
         studioState.isPaused = true;
         if (studioState.currentSegStart !== null && studioState.elapsed > studioState.currentSegStart) {
           studioState.vocalSegments.push({ start: studioState.currentSegStart, end: studioState.elapsed });
+          RecordingEngine.addSegment({ startSec: studioState.currentSegStart, endSec: studioState.elapsed, sourceId: 'localMic' });
           studioState.currentSegStart = null;
         }
-        AudioEngine.stopBackingTrack();
+        const baP = document.getElementById('kilabBackingAudio');
+        if (baP) { try { baP.pause(); } catch (e) {} }
         syncStudioPartnerVocals('pause');
         if (studioState.recorder && studioState.recorder.state === 'recording') { try { studioState.recorder.pause(); } catch (e) {} }
         if (pauseBtn) pauseBtn.textContent = '▶ Kaldığın Yerden Devam Et';
@@ -2286,7 +2860,13 @@
       } else {
         studioState.isPaused = false;
         studioState.currentSegStart = studioState.elapsed;
-        AudioEngine.startBackingTrack(studioState.song, studioState.elapsed);
+        const baR = document.getElementById('kilabBackingAudio');
+        if (baR && baR.src) {
+          try { if (isFinite(baR.duration)) baR.currentTime = Math.min(studioState.elapsed, Math.max(0, baR.duration - 0.2)); } catch (e) {}
+          baR.play().catch(() => {});
+        } else {
+          AudioEngine.startBackingTrack(studioState.song, studioState.elapsed);
+        }
         syncStudioPartnerVocals('play', studioState.elapsed);
         if (studioState.recorder && studioState.recorder.state === 'paused') { try { studioState.recorder.resume(); } catch (e) {} }
         if (pauseBtn) pauseBtn.textContent = '⏸ Duraklat';
@@ -2307,6 +2887,7 @@
         }
         studioState.isRecording = true; studioState.isPaused = false; studioState.hasStarted = true;
         studioState.elapsed = 0; studioState.vocalSegments = []; studioState.currentSegStart = 0; studioState.currentChunks = [];
+        RecordingEngine.reset();
         AudioEngine.startBackingTrack(studioState.song, 0);
         syncStudioPartnerVocals('play', 0);
         const startRecSynced = async () => {
@@ -2337,8 +2918,11 @@
         const ba = document.getElementById('kilabBackingAudio');
         if (ba && ba.readyState >= 3 && !ba.paused) startRecSynced();
         else if (ba) {
-          ba.addEventListener('playing', startRecSynced, { once: true });
-          setTimeout(startRecSynced, 700);
+          ba.addEventListener('playing', () => {
+            if (studioState) studioState.elapsed = ba.currentTime || 0;
+            startRecSynced();
+          }, { once: true });
+          setTimeout(startRecSynced, 180);
         } else startRecSynced();
         if (recBtn) recBtn.textContent = '⏹ Erken Bitir';
         if (pauseBtn) { pauseBtn.classList.remove('hidden'); pauseBtn.textContent = '⏸ Duraklat'; }
@@ -2363,6 +2947,15 @@
         const ext = mime.includes('mp4') ? 'mp4' : (mime.includes('ogg') ? 'ogg' : 'webm');
         const blob = new Blob(chunks, { type: mime });
         if (blob.size < 200) return null;
+        const fileName = 'vocal_' + Date.now() + '.' + ext;
+        const me = typeof getCurrentUser === 'function' ? getCurrentUser() : null;
+        const hdrs = { 'Content-Type': mime.split(';')[0] || 'audio/webm', 'x-file-name': encodeURIComponent(fileName) };
+        if (me && me.id) hdrs['x-user-id'] = me.id;
+        try {
+          const rBin = await fetch('/api/audio/upload', { method: 'POST', headers: hdrs, body: blob });
+          const dBin = await rBin.json();
+          if (dBin && dBin.ok && dBin.url) return dBin.url;
+        } catch (be) {}
         const dataUrl = await new Promise((res, rej) => {
           const fr = new FileReader();
           fr.onload = () => res(fr.result);
@@ -2372,7 +2965,7 @@
         const r = await fetch('/api/audio/upload', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ fileName: 'vocal_' + Date.now() + '.' + ext, dataUrl })
+          body: JSON.stringify({ fileName, dataUrl, userId: me ? me.id : undefined })
         });
         const d = await r.json();
         return (d && d.ok && d.url) ? d.url : null;
@@ -2572,7 +3165,14 @@
       saveState();
       const isSpeaker = me && (r.mic1UserId === me.id || r.mic2UserId === me.id);
       activeLiveRoomId = roomId; WebRTCClient.unlockAudio(); WebRTCClient.joinRoom('live_' + roomId, isSpeaker);
-      if (r.isPlaying && r.songId) { AudioEngine.startBackingTrack(getSong(r.songId), r.currentTime || 0); }
+      if (r.isPlaying && r.songId) {
+        const liveSec = r.songStartedAt ? Math.max(0, (Date.now() - r.songStartedAt) / 1000) : (r.currentTime || 0);
+        liveElapsedSec = liveSec;
+        if (me && r.musicHostId === me.id) {
+          AudioEngine.startBackingTrack(getSong(r.songId), liveSec);
+        }
+        if (typeof startLiveLyricsSyncTimer === 'function') startLiveLyricsSyncTimer();
+      }
       renderLiveRoomModal(); enforceRoomMuteState();
     }
 
@@ -2882,15 +3482,19 @@
               </div>
               <div class="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-white/10 text-[10px]">
                 <button onclick="openLiveEffectsModal('${r.id}')" class="px-2 py-1 rounded-lg bg-orange-500/20 border border-orange-400/40 text-orange-200 font-bold">🎛️ Efekt: ${escapeHtml((EFFECTS_CATALOG.find(e=>e.id===(r.effect||'studio'))||EFFECTS_CATALOG[0]).name)}</button>
-                <button onclick="toggleRoomMonitor('live'); renderLiveRoomModal();" class="px-2 py-1 rounded-lg border font-bold ${AudioEngine.monitorEnabled ? 'bg-orange-500/25 border-orange-400 text-orange-200' : 'bg-white/10 border-white/15 text-slate-200'}">🎧 Geri Besleme: ${AudioEngine.monitorEnabled ? 'AÇIK' : 'KAPALI'}</button>
-                <button onclick="AudioEngine.toggleNoiseSuppression()" class="px-2 py-1 rounded-lg border font-bold ${AudioEngine.noiseSuppressionEnabled ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200' : 'bg-white/10 border-white/15 text-slate-300'}">🔇 Gürültü Engelleyici: ${AudioEngine.noiseSuppressionEnabled ? 'AÇIK' : 'KAPALI'}</button>
+                <button onclick="toggleRoomMonitor('live'); renderLiveRoomModal();" class="px-2 py-1 rounded-lg border font-bold ${AudioEngine.monitorEnabled ? 'bg-orange-500/25 border-orange-400 text-orange-200' : 'bg-white/10 border-white/15 text-slate-200'}">🎧 Monitör: ${AudioEngine.monitorEnabled ? 'AÇIK' : 'KAPALI'}</button>
+                <button onclick="AudioEngine.toggleNoiseSuppression()" class="px-2 py-1 rounded-lg border font-bold ${AudioEngine.noiseSuppressionEnabled ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200' : 'bg-white/10 border-white/15 text-slate-300'}">🔇 Gürültü: ${AudioEngine.noiseSuppressionEnabled ? 'AÇIK' : 'KAPALI'}</button>
+              </div>
+              <div class="grid grid-cols-2 gap-2 pt-1 border-t border-white/10 text-[10px]">
+                <label class="flex items-center justify-between gap-1.5"><span>🎙️ Vokal</span><input type="range" min="0" max="2" step="0.05" value="${AudioEngine.micVolume}" oninput="AudioEngine.setMicVolume(this.value)" class="w-20 sm:w-28 accent-orange-500"/></label>
+                <label class="flex items-center justify-between gap-1.5"><span>🎵 Müzik</span><input type="range" min="0" max="1.5" step="0.05" value="${AudioEngine.musicVolume}" oninput="AudioEngine.setMusicVolume(this.value)" class="w-20 sm:w-28 accent-emerald-400"/></label>
               </div>
             </div>
           ` : `
             ${(r.isPlaying && song) ? `
               <div class="mx-3 mb-1.5 shrink-0 bg-orange-500/15 border border-orange-400/35 rounded-xl px-3 py-1.5 text-[11px] font-bold text-orange-200 flex items-center justify-between gap-2 z-10">
                 <span class="truncate">🎵 Çalan Şarkı: ${escapeHtml(song.title)} — ${escapeHtml(song.artist || '')}</span>
-                <span class="text-[10px] text-orange-300 shrink-0">Canlı</span>
+                <label class="flex items-center gap-1.5 text-[10px] shrink-0"><span>🔊</span><input type="range" min="0" max="1.2" step="0.05" value="${AudioEngine.roomMasterVolume}" oninput="WebRTCClient.setRoomMasterVolume(this.value)" class="w-16 accent-orange-400"/></label>
               </div>
             ` : ''}
           `}
@@ -2915,7 +3519,7 @@
               ${(onMic1 || onMic2) ? `<button onclick="openLiveEffectsModal('${r.id}')" class="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-base border border-white/15" title="Ses Efektleri">🎛️</button>` : `<button onclick="joinMicQueue('${r.id}')" class="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-base border border-white/15" title="Sıraya Gir">🙋</button>`}
               <button onclick="openRoomGiftPicker('live', '${r.id}')" class="w-12 h-12 rounded-full bg-gradient-to-tr from-amber-500 to-orange-500 flex items-center justify-center text-xl shadow-lg shadow-orange-500/30 border border-white/25" title="Hediye Gönder">🎁</button>
               <button onclick="${(onMic1 || onMic2) ? `liveSongSearch=''; openLiveSongBookModal('${r.id}');` : `openLiveQueueAndModModal('${r.id}')`}" class="w-12 h-12 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-xl border border-white/25" title="${(onMic1 || onMic2) ? 'Şarkı Kitabı' : 'Sahne Sırası'}">${(onMic1 || onMic2) ? '🎵' : '📋'}</button>
-              ${(onMic1 || onMic2) ? `<button onclick="WebRTCClient.toggleLocalMic()" class="w-10 h-10 rounded-full ${WebRTCClient.micMuted ? 'bg-rose-600/80' : 'bg-emerald-600/80'} flex items-center justify-center text-base border border-white/15" title="Mikrofon Aç/Kapat">🎙️</button>` : `<button onclick="requestMic2('${r.id}')" class="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-base border border-white/15" title="2. Mikrofon İste">🎤</button>`}
+              ${(onMic1 || onMic2) ? `<button onclick="WebRTCClient.toggleLocalMic()" class="w-10 h-10 rounded-full ${WebRTCClient.micMuted ? 'bg-rose-600/80' : 'bg-emerald-600/80'} flex items-center justify-center text-base border border-white/15" title="Mikrofon Aç/Kapat">🎙️</button>` : `<button onclick="WebRTCClient.unlockAudio(); showToast('Canlı yayın sesi açıldı!', 'success');" class="w-10 h-10 rounded-full bg-emerald-600/80 hover:bg-emerald-500 flex items-center justify-center text-base border border-white/15" title="Sesi Aç">🔊</button><button onclick="requestMic2('${r.id}')" class="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-base border border-white/15" title="2. Mikrofon İste">🎤</button>`}
             </div>
             <div class="text-center text-[10px] text-slate-400 font-semibold">🎧 Kablolu Kulaklık Önerilir • Gürültü Engelleyici Aktif</div>
           </div>
@@ -2948,283 +3552,7 @@
       lucide.createIcons();
     }
 
-        function openLiveInfoModal(rid) {
-      const r = state.liveRooms.find(x => x.id === rid), me = getCurrentUser();
-      if (!r || !me) return;
-      activeSubModal = 'info';
-      const isHost = r.hostId === me.id, isMod = isHost || (r.moderators || []).includes(me.id);
-      openModal(`
-        <div class="space-y-4">
-          <div class="flex justify-between items-center"><h3 class="text-base font-black">ℹ️ Yayın Bilgisi & Ayarlar</h3><button onclick="activeSubModal=null; renderLiveRoomModal();" class="px-3 py-1 rounded-lg bg-kilab-surface text-xs font-bold">← Sahneye Dön</button></div>
-          <div class="bg-kilab-surface p-3.5 rounded-xl border border-kilab-border text-xs space-y-2">
-            <div class="font-bold text-sm">${escapeHtml(r.title)}</div>
-            <div class="text-slate-400">Oda UID: ${escapeHtml(String(r.roomUid || r.id))} • Odadakiler: ${(r.activeParticipants || []).length} kişi</div>
-            ${isHost ? `<div class="flex gap-2 pt-1"><input id="renameLiveIn" value="${escapeHtml(r.title)}" class="flex-1 bg-kilab-card border border-kilab-border rounded-lg px-2.5 py-1.5"/><button onclick="renameLiveRoom('${r.id}')" class="px-3 py-1.5 rounded-lg orange-btn text-white font-bold">Adı Değiştir</button></div>` : ''}
-          </div>
-          ${isMod ? `
-            <div class="bg-kilab-surface p-3.5 rounded-xl border border-kilab-border space-y-2.5 text-xs">
-              <div class="flex items-center justify-between">
-                <div><div class="font-bold">Herkese Açık / Kilitli</div><div class="text-[11px] text-slate-400">Kilitlendiğinde sadece mesajla davet edilenler katılabilir.</div></div>
-                <button onclick="const rm=state.liveRooms.find(x=>x.id==='${r.id}'); rm.isLocked=!rm.isLocked; saveState(); openLiveInfoModal('${r.id}');" class="px-3 py-1.5 rounded-lg font-bold ${r.isLocked ? 'bg-rose-600 text-white' : 'bg-emerald-600 text-white'}">${r.isLocked ? '🔒 Kilitli' : '🌐 Herkese Açık'}</button>
-              </div>
-              <div class="flex items-center justify-between">
-                <div><div class="font-bold">Yayını Gizle</div><div class="text-[11px] text-slate-400">Listeden gizlenir, sadece mesaj linki olanlar görür.</div></div>
-                <button onclick="const rm=state.liveRooms.find(x=>x.id==='${r.id}'); rm.isHidden=!rm.isHidden; saveState(); openLiveInfoModal('${r.id}');" class="px-3 py-1.5 rounded-lg font-bold ${r.isHidden ? 'bg-amber-600 text-white' : 'bg-slate-700 text-white'}">${r.isHidden ? '🙈 Gizli' : '👁️ Görünür'}</button>
-              </div>
-              <div class="pt-2 border-t border-white/10">
-                <div class="font-bold text-slate-300 mb-1">Yasaklı Kullanıcılar (${(r.bannedUsers||[]).length})</div>
-                <div class="space-y-1">${(r.bannedUsers||[]).map(uid => `<div class="flex justify-between bg-kilab-card px-2.5 py-1 rounded"><span>${escapeHtml(getUser(uid).displayName)}</span><button onclick="const rm=state.liveRooms.find(x=>x.id==='${r.id}'); rm.bannedUsers=rm.bannedUsers.filter(x=>x!=='${uid}'); saveState(); openLiveInfoModal('${r.id}');" class="text-emerald-400 font-bold">Engeli Kaldır</button></div>`).join('') || '<span class="text-slate-500">Yasaklı yok.</span>'}</div>
-              </div>
-            </div>
-          ` : ''}
-          <div class="space-y-2 text-xs">
-            <button onclick="openShareInviteModal('live', '${r.id}')" class="w-full py-2.5 rounded-xl bg-kilab-surface border border-kilab-border font-bold">📩 Mesajlarla Davet Gönder</button>
-            <button onclick="openReportTargetModal('Canlı Yayın', '${r.id}')" class="w-full py-2.5 rounded-xl bg-kilab-surface border border-rose-500/30 text-rose-300 font-bold">🚩 Sorunu Bildir / Şikayet Et</button>
-            <button onclick="closeLiveRoomModal()" class="w-full py-2.5 rounded-xl bg-slate-700 text-white font-bold">Yayından Ayrıl</button>
-            ${isHost ? `<button onclick="endLiveRoom('${r.id}')" class="w-full py-2.5 rounded-xl bg-rose-600 text-white font-bold">🔴 Yayını Bitir</button>` : ''}
-          </div>
-        </div>
-      `);
-    }
-
-    function seekToLyricTime(rid, sec) {
-      const r = state.liveRooms.find(x => x.id === rid);
-      const me = getCurrentUser();
-      if (!r || !me) return;
-      if (r.mic1UserId !== me.id && r.mic2UserId !== me.id) {
-        showToast('Sözleri sadece mikrofondaki kişiler kaydırabilir.', 'info');
-        return;
-      }
-      const targetSec = Math.max(0, Number(sec) || 0);
-      liveElapsedSec = targetSec;
-      r.currentTime = targetSec;
-      if (r.isPlaying) startLiveKaraokePlayback(rid, r.songId, targetSec);
-      else { WebRTCClient.sendSyncPlayback(r.songId, false, targetSec); saveState(); }
-    }
-
-    function renderLiveRoomModal() {
-      const r = state.liveRooms.find(x => x.id === activeLiveRoomId); if (!r) return;
-      const me = getCurrentUser(), song = getSong(r.songId);
-      const isHost = me && r.hostId === me.id;
-      const isMod = me && (isHost || (r.moderators || []).includes(me.id));
-      const onMic1 = me && r.mic1UserId === me.id;
-      const onMic2 = me && r.mic2UserId === me.id;
-      const inQueue = me && (r.micQueue || []).includes(me.id);
-      const roomUsers = (r.activeParticipants || []).filter(uid => uid !== r.hostId && state.users.some(u => u.id === uid));
-
-      openModal(`
-        <div class="space-y-3.5">
-          <!-- Mobile-Friendly Sound-Wave Stage Header -->
-          <div class="bg-gradient-to-r from-[#0a0f1d] via-[#151829] to-[#1b1226] p-3 rounded-2xl border border-orange-500/25 flex justify-between items-center gap-2">
-            <div class="min-w-0">
-              <div class="flex items-center gap-2">
-                <span class="px-2 py-0.5 rounded-full bg-rose-600 text-[10px] font-black text-white flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-white animate-ping"></span> CANLI</span>
-                <button onclick="openRoomParticipantsModal('live', '${r.id}')" class="text-[11px] text-orange-300 hover:underline font-bold">👥 ${(r.activeParticipants || []).length} Odada ▾</button>
-              </div>
-              <h2 class="text-sm sm:text-base font-black truncate mt-0.5">${escapeHtml(r.title)}</h2>
-              <div class="text-[11px] text-slate-400">@${escapeHtml(getUser(r.hostId).username)}</div>
-            </div>
-            <div class="flex items-center gap-1 shrink-0">
-              <button onclick="openAudioDevicePickerModal()" class="px-2 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-[11px] font-bold" title="Kulaklık / Mikrofon Seç">🎧</button>
-              <button onclick="openShareInviteModal('live', '${r.id}')" class="px-2 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-[11px] font-bold" title="Davet Et">📩</button>
-              <button onclick="openLiveInfoModal('${r.id}')" class="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-[11px] font-bold">⋮ Ayarlar</button>
-              <button onclick="closeLiveRoomModal()" class="px-2.5 py-1.5 rounded-xl bg-rose-600/80 hover:bg-rose-600 text-white text-[11px] font-bold">🚪 Ayrıl</button>
-            </div>
-          </div>
-
-          ${r.adminBannerUntil && Date.now() < r.adminBannerUntil ? `
-            <div class="admin-flame-banner border-2 rounded-2xl px-3.5 py-2.5 text-xs font-black text-amber-200 flex items-center justify-center gap-2">
-              <span class="text-base">🔥</span>
-              <span class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-black border border-amber-300 text-white text-[10px]">✓</span>
-              <span>Resmi Admin Hesabı odaya geldi!</span>
-              <span class="text-base">🔥</span>
-            </div>
-          ` : ''}
-
-          <!-- Sound-Wave Music Equalizer Stage (Instead of Globe) -->
-          <div class="relative overflow-hidden rounded-3xl bg-gradient-to-b from-[#080c17] via-[#111426] to-[#0b0d14] border border-orange-500/20 p-4 flex flex-col items-center justify-center gap-3">
-            <div class="flex items-center justify-center gap-1.5 h-10">
-              <span class="w-1.5 h-4 rounded-full bg-orange-500 sound-bar" style="animation-delay:0.0s"></span>
-              <span class="w-1.5 h-8 rounded-full bg-amber-400 sound-bar" style="animation-delay:0.15s"></span>
-              <span class="w-1.5 h-6 rounded-full bg-rose-500 sound-bar" style="animation-delay:0.3s"></span>
-              <div class="w-12 h-12 mx-2 rounded-full bg-gradient-to-br from-orange-500 to-rose-600 flex items-center justify-center shadow-lg shadow-orange-500/30 border border-white/20 text-xl">🎵</div>
-              <span class="w-1.5 h-6 rounded-full bg-rose-500 sound-bar" style="animation-delay:0.45s"></span>
-              <span class="w-1.5 h-8 rounded-full bg-amber-400 sound-bar" style="animation-delay:0.6s"></span>
-              <span class="w-1.5 h-4 rounded-full bg-orange-500 sound-bar" style="animation-delay:0.75s"></span>
-            </div>
-            <div class="text-[11px] font-bold text-slate-300">${r.songId ? `🎶 ${escapeHtml(song.title)} — ${escapeHtml(song.artist)}` : '🎤 Serbest Sahne (Şarkı Seçilmedi)'}</div>
-          </div>
-
-          
-          ${me && (r.mic2Invites || []).includes(me.id) && !onMic2 ? `<div class="bg-orange-500/20 border border-orange-400 rounded-xl p-3 text-xs flex items-center justify-between gap-2"><span class="font-bold text-orange-200">🎙️ 2. Mikrofona davet edildin! Kabul ediyor musun?</span><div class="flex gap-2"><button onclick="acceptMic2Invite('${r.id}')" class="px-3 py-1 rounded-lg bg-emerald-600 text-white font-bold">Kabul Et</button><button onclick="declineMic2Invite('${r.id}')" class="px-3 py-1 rounded-lg bg-slate-700 text-slate-200 font-bold">Reddet</button></div></div>` : ''}
-          ${r.ghostAdminSpeaking && r.ghostAdminSpeaking.active ? `<div class="bg-emerald-500/15 border border-emerald-500/40 rounded-xl p-3 text-xs font-bold text-emerald-300 flex items-center gap-2 animate-pulse">🎙️ KILAB Yetkili Ses Kanalı Aktif — Yetkili şu an odayla konuşuyor</div>` : ''}
-          ${me && (r.mutedUsers || []).includes(me.id) ? `<div class="bg-rose-500/15 border border-rose-500/40 rounded-xl p-2.5 text-xs font-bold text-rose-300">🔇 Yönetici tarafından bu yayında susturuldun.</div>` : ''}
-
-          <!-- 2 Microphones Stage -->
-          <div class="grid grid-cols-2 gap-3">
-            <div class="bg-kilab-surface p-3 rounded-2xl border border-orange-500/40 space-y-2">
-              <div class="text-[10px] font-bold text-orange-400">1. MİKROFON (ANA SAHNE)</div>
-              ${r.mic1UserId ? `
-                <button onclick="openMiniProfileModal('${r.mic1UserId}')" class="flex items-center gap-2 text-left hover:opacity-90">${avatarHtml(getUser(r.mic1UserId), 'w-9 h-9 text-xs')}<div class="text-xs font-bold truncate">${displayNameHtml(getUser(r.mic1UserId))}</div></button>
-                ${onMic1 ? `<button onclick="stepDownMic1('${r.id}')" class="w-full py-1.5 rounded-lg bg-slate-700 text-[11px] font-bold">Mikrofonu Bırak</button>` : ''}
-              ` : `<div class="text-xs text-slate-400">Boş</div>`}
-            </div>
-
-            <div class="bg-kilab-surface p-3 rounded-2xl border border-slate-400/25 space-y-2">
-              <div class="text-[10px] font-bold text-slate-300">2. MİKROFON (DÜET)</div>
-              ${r.mic2UserId ? `
-                <button onclick="openMiniProfileModal('${r.mic2UserId}')" class="flex items-center gap-2 text-left hover:opacity-90">${avatarHtml(getUser(r.mic2UserId), 'w-9 h-9 text-xs')}<div class="text-xs font-bold truncate">${displayNameHtml(getUser(r.mic2UserId))}</div></button>
-                ${(onMic2 || isMod || onMic1) ? `<button onclick="removeMic2('${r.id}')" class="w-full py-1.5 rounded-lg bg-rose-500/20 text-rose-300 text-[11px] font-bold">2. Mikrofondan İndir</button>` : ''}
-              ` : `<div class="text-xs text-slate-400 mb-1">1. Mik onayı / daveti bekliyor</div>
-                ${me && !onMic1 ? `<button onclick="requestMic2('${r.id}')" class="w-full py-1.5 rounded-lg orange-btn text-[11px] font-bold text-white">2. Mikrofon İsteği</button>` : ''}
-              `}
-            </div>
-          </div>
-
-          <!-- Queue & Mic 2 Invites (Only Active Participants) -->
-          <div class="bg-kilab-surface p-2.5 rounded-xl border border-kilab-border space-y-2 text-xs">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <span><strong>Bekleme Listesi (${(r.micQueue||[]).length}):</strong> ${(r.micQueue||[]).map(id => escapeHtml(getUser(id).displayName)).join(', ') || 'Kimse yok'}</span>
-              ${me && !onMic1 && !inQueue ? `<button onclick="joinMicQueue('${r.id}')" class="px-3 py-1 rounded-full silver-btn text-[11px]">Sıraya Gir</button>` : ''}
-            </div>
-            ${onMic1 && (r.mic2PendingRequests||[]).length ? `
-              <div class="pt-2 border-t border-white/10 space-y-1">
-                <div class="font-bold text-orange-300">2. Mikrofon İstekleri:</div>
-                ${r.mic2PendingRequests.map(uid => `
-                  <div class="flex items-center justify-between bg-kilab-card px-2.5 py-1.5 rounded-lg">
-                    <span>${escapeHtml(getUser(uid).displayName)}</span>
-                    <button onclick="approveMic2('${r.id}', '${uid}')" class="px-2.5 py-0.5 rounded bg-orange-600 text-white font-bold">Onayla & Al</button>
-                  </div>
-                `).join('')}
-              </div>
-            ` : ''}
-            ${onMic1 && !r.mic2UserId && roomUsers.length ? `
-              <div class="pt-2 border-t border-white/10 flex gap-2 items-center">
-                <select id="inviteMic2Select" class="flex-1 bg-kilab-card border border-kilab-border rounded-lg px-2 py-1 text-xs">
-                  ${roomUsers.map(uid => `<option value="${uid}">${escapeHtml(getUser(uid).displayName)}</option>`).join('')}
-                </select>
-                <button onclick="inviteMic2('${r.id}', document.getElementById('inviteMic2Select').value)" class="px-3 py-1 rounded-lg orange-btn text-white font-bold">2. Mika Davet Et</button>
-              </div>
-            ` : ''}
-          </div>
-
-          ${(onMic1 || onMic2) ? `
-            <!-- Synced Lyrics & Song Book (Only visible to 1st & 2nd Mic users) -->
-            <div class="bg-kilab-surface p-3 rounded-xl border border-orange-500/25 space-y-2 text-xs">
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="font-bold text-orange-300 truncate">🎵 ${escapeHtml(song.title)} <span class="text-[10px] text-slate-400 font-normal">(Sözlere dokunarak veya kaydırarak ileri/geri al)</span></div>
-                <div class="flex gap-1.5">
-                  <button onclick="sendLiveReaction('${r.id}', '👏')" class="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20">👏</button>
-                  <button onclick="sendLiveReaction('${r.id}', '🔥')" class="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20">🔥</button>
-                  <button onclick="sendLiveReaction('${r.id}', '❤️')" class="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20">❤️</button>
-                </div>
-              </div>
-              <div class="flex flex-wrap gap-2 items-center">
-                <button onclick="liveSongSearch=''; openLiveSongBookModal('${r.id}');" class="flex-1 text-left bg-kilab-card border border-orange-500/40 rounded-lg px-3 py-1.5 text-xs font-bold text-slate-200 hover:border-orange-400">🔍 Şarkı Kitabı / Altyapı Ara</button>
-                <button onclick="startLiveKaraokePlayback('${r.id}', '${r.songId}')" class="px-2.5 py-1.5 rounded-lg orange-btn text-white font-bold">▶ Başlat</button>
-                <button onclick="pauseLiveKaraokePlayback('${r.id}')" class="px-2.5 py-1.5 rounded-lg bg-amber-600/80 text-white font-bold">⏸ Durdur</button>
-                <button onclick="closeLiveSongPlayback('${r.id}')" class="px-2.5 py-1.5 rounded-lg bg-rose-600/80 text-white font-bold">⏹ Kapat</button>
-              </div>
-              <div id="liveLyricsBox" class="bg-gradient-to-b from-[#070a13] via-[#0e1426] to-[#070a13] border border-orange-500/35 rounded-2xl p-4 sm:p-5 h-64 sm:h-80 overflow-y-auto text-center space-y-2.5 scroll-smooth select-none shadow-inner">
-                ${(song.lyrics && song.lyrics.length) ? song.lyrics.map((l, idx) => {
-                  const pBadge = l.part === 'both' ? '<span class="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[10px] font-black mr-1.5">🔥 Beraber</span>' : (String(l.part) === '2' ? '<span class="px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 text-[10px] font-black mr-1.5">🎙️ 2. Bölüm</span>' : '<span class="px-2 py-0.5 rounded-full bg-orange-500/20 text-orange-300 text-[10px] font-black mr-1.5">🎤 1. Bölüm</span>');
-                  return `<div id="liveLyr_${idx}" data-time="${l.time || idx * 4}" onclick="seekToLyricTime('${r.id}', ${l.time || idx * 4})" class="cursor-pointer hover:bg-white/10 px-3 py-2.5 rounded-xl transition-all duration-200 ${idx === 0 ? 'text-lg sm:text-2xl font-black text-white bg-orange-500/25 border border-orange-400/60 shadow-[0_0_20px_rgba(249,115,22,0.35)]' : 'text-base sm:text-xl font-bold text-slate-300'}">${pBadge}${escapeHtml(l.text)}</div>`;
-                }).join('') : '<div class="text-slate-400 text-base font-bold py-12">🎤 Sözler serbest sahne modunda.</div>'}
-              </div>
-            </div>
-
-            <!-- Stage Controls Bar (Only Mic users see Effect, Mic, Monitor) -->
-            <div class="bg-[#0e111a] p-2.5 rounded-2xl border border-slate-400/20 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-              <div class="flex items-center gap-1.5">
-                <span class="text-slate-400 font-bold">🎛️ Efekt:</span>
-                <select id="liveEffectSel" onchange="const rm=state.liveRooms.find(x=>x.id==='${r.id}'); if(rm){ rm.effect=this.value; AudioEngine.applyEffect(this.value); saveState(); showToast('Ses efekti: '+this.options[this.selectedIndex].text,'info'); }" class="bg-kilab-card border border-kilab-border rounded-lg px-2 py-1 text-[11px]">
-                  ${EFFECTS_CATALOG.map(fx => `<option value="${fx.id}" ${(r.effect||'studio')===fx.id?'selected':''}>${escapeHtml(fx.name)}</option>`).join('')}
-                </select>
-              </div>
-              <div class="flex flex-wrap gap-1.5">
-                <button onclick="WebRTCClient.toggleLocalMic()" class="px-2.5 py-1.5 rounded-xl bg-kilab-surface border border-kilab-border font-bold">🎙️ Mik</button>
-                <button onclick="toggleRoomMonitor('live')" class="px-2.5 py-1.5 rounded-xl border font-bold ${AudioEngine.monitorEnabled ? 'bg-orange-500/20 border-orange-400 text-orange-300' : 'bg-kilab-surface border-kilab-border text-slate-300'}">🎧 ${AudioEngine.monitorEnabled ? 'Geri Besleme: AÇIK' : 'Geri Besleme'}</button>
-                <button onclick="openRoomGiftPicker('live', '${r.id}')" class="px-3 py-1.5 rounded-xl bg-amber-500/20 text-amber-300 font-bold">🎁 Hediye</button>
-              </div>
-              <div class="w-full grid grid-cols-2 gap-2 pt-1.5 border-t border-white/10 text-[10px]">
-                <label class="flex items-center justify-between gap-1.5"><span>🎙️ Vokal:</span><input type="range" min="0" max="2" step="0.05" value="${AudioEngine.micVolume}" oninput="AudioEngine.setMicVolume(this.value)" class="w-20 accent-orange-500"/></label>
-                <label class="flex items-center justify-between gap-1.5"><span>🎵 Müzik:</span><input type="range" min="0" max="1.2" step="0.05" value="${AudioEngine.musicVolume}" oninput="AudioEngine.setMusicVolume(this.value)" class="w-20 accent-slate-300"/></label>
-              </div>
-            </div>
-          ` : `
-            <!-- Listener view: ONLY active song banner while song is playing, plus reactions & Gift -->
-            ${(r.isPlaying && song) ? `
-              <div class="bg-kilab-surface p-2.5 rounded-xl border border-orange-500/30 flex items-center justify-between gap-2 text-xs">
-                <div class="font-bold text-orange-300 truncate">🎵 Çalan Şarkı: ${escapeHtml(song.title)} — ${escapeHtml(song.artist || '')}</div>
-              </div>
-            ` : ''}
-            <div class="bg-[#0e111a] p-2.5 rounded-2xl border border-slate-400/20 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-              <div class="flex gap-1.5">
-                <button onclick="sendLiveReaction('${r.id}', '👏')" class="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20">👏</button>
-                <button onclick="sendLiveReaction('${r.id}', '🔥')" class="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20">🔥</button>
-                <button onclick="sendLiveReaction('${r.id}', '❤️')" class="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20">❤️</button>
-                <button onclick="WebRTCClient.unlockAudio(); showToast('Canlı yayın sesi açıldı!', 'success');" class="px-2.5 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 font-bold">🔊 Sesi Aç</button>
-              </div>
-              <button onclick="openRoomGiftPicker('live', '${r.id}')" class="px-3 py-1.5 rounded-xl bg-amber-500/20 text-amber-300 font-bold">🎁 Hediye Gönder</button>
-            </div>
-          `}
-
-          ${isMod ? `
-            <div class="bg-kilab-surface p-2.5 rounded-xl border border-slate-400/20 flex flex-wrap gap-2 items-center text-xs">
-              <span class="font-bold text-slate-300">Odadaki Katılımcıyı Yönet:</span>
-              ${roomUsers.length ? `
-                <select id="liveModTarget" class="flex-1 bg-kilab-card border border-kilab-border rounded-lg px-2 py-1">
-                  ${roomUsers.map(uid => `<option value="${uid}">${escapeHtml(getUser(uid).displayName)}</option>`).join('')}
-                </select>
-                ${isHost ? `<button onclick="toggleLiveMod('${r.id}', document.getElementById('liveModTarget').value)" class="px-2.5 py-1 rounded bg-orange-500/20 text-orange-300 font-bold">Yönetici Yap/Al</button>` : ''}
-                <button onclick="banFromLive('${r.id}', document.getElementById('liveModTarget').value)" class="px-2.5 py-1 rounded bg-rose-500/20 text-rose-300 font-bold">Yayından Engelle</button>
-              ` : '<span class="text-slate-400">Odada başka katılımcı yok.</span>'}
-            </div>
-          ` : ''}
-
-          <!-- Chat -->
-          <div class="bg-kilab-surface rounded-xl p-3 border border-kilab-border space-y-2">
-            <div id="liveChatBox" class="h-24 overflow-y-auto space-y-1 text-xs">${(r.messages||[]).filter(m => !isBlocked(m.userId) && (!liveJoinedAt || (m.createdAt || 0) >= liveJoinedAt)).map(m => m.isSystemEvent ? `<div class="text-[11px] text-slate-400 italic">${escapeHtml(m.text)}</div>` : (m.isSystemAdminNotice ? `<div class="text-[11px] font-bold text-slate-100 bg-black/50 border border-slate-400/40 rounded px-2 py-0.5">⬛✓ ${escapeHtml(m.text)}</div>` : `<div><strong class="text-orange-400">${escapeHtml(getUser(m.userId).displayName)}:</strong> ${escapeHtml(m.text)}</div>`)).join('')}</div>
-            <div class="flex gap-2">
-              <input id="liveChatIn" type="text" placeholder="Sohbete yaz..." class="flex-1 bg-kilab-card border border-kilab-border rounded-lg px-3 py-1.5 text-xs" />
-              <button id="liveChatSend" class="px-3.5 py-1.5 rounded-lg orange-btn text-xs font-bold text-white">Gönder</button>
-            </div>
-          </div>
-        </div>
-      `);
-
-      if (me && (onMic1 || onMic2) && !(r.mutedUsers || []).includes(me.id)) {
-        if (!WebRTCClient.localStream) WebRTCClient.enableMic();
-      } else if (me && !(onMic1 || onMic2) && WebRTCClient.localStream) {
-        WebRTCClient.disableMic();
-      }
-
-      const sendLiveChat = async () => {
-        const inp = document.getElementById('liveChatIn');
-        const txt = inp ? inp.value.trim() : ''; if (!txt || !me) return;
-        if ((r.mutedUsers || []).includes(me.id)) { showToast('Bu yayında susturuldun!', 'error'); return; }
-        inp.value = '';
-        const msgObj = { id: 'lc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5), userId: me.id, text: txt, time: 'Şimdi' };
-        r.messages = r.messages || [];
-        r.messages.push(msgObj);
-        const box = document.getElementById('liveChatBox');
-        if (box) {
-          const row = document.createElement('div');
-          row.innerHTML = `<strong class="text-orange-400">${escapeHtml(me.displayName)}:</strong> ${escapeHtml(txt)}`;
-          box.appendChild(row);
-          box.scrollTop = box.scrollHeight;
-        }
-        if (location.protocol.startsWith('http')) {
-          fetch('/api/chat/live', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: msgObj.id, roomId: r.id, userId: me.id, text: txt }) }).catch(() => saveState());
-        } else saveState();
-      };
-      const lcb = document.getElementById('liveChatBox'); if (lcb) lcb.scrollTop = lcb.scrollHeight;
-      document.getElementById('liveChatSend').onclick = sendLiveChat;
-      document.getElementById('liveChatIn').onkeydown = (e) => { if (e.key === 'Enter') sendLiveChat(); };
-      lucide.createIcons();
-    }
-
-    function joinMicQueue(rid) {
+        function joinMicQueue(rid) {
       const r = state.liveRooms.find(x => x.id === rid), me = getCurrentUser(); if (!r || !me) return;
       if (!r.mic1UserId) { r.mic1UserId = me.id; WebRTCClient.enableMic(); showToast('1. Mikrofon boştu, doğrudan geçtin!', 'success'); }
       else if (!r.micQueue.includes(me.id)) { r.micQueue.push(me.id); showToast('Mikrofon sırasına eklendin.', 'info'); }
@@ -3404,11 +3732,10 @@
       v.selfMutedUsers = v.selfMutedUsers || [];
       if (v.selfMutedUsers.includes(me.id)) {
         v.selfMutedUsers = v.selfMutedUsers.filter(x => x !== me.id);
-        WebRTCClient.enableMic();
+        if (!WebRTCClient.localStream) WebRTCClient.enableMic();
         showToast('Mikrofonun açıldı 🎙️', 'success');
       } else {
         v.selfMutedUsers.push(me.id);
-        WebRTCClient.disableMic();
         showToast('Mikrofonunu kapattın 🔇', 'info');
       }
       syncVoiceSeatServer(vid, 'selfMute');
@@ -3663,22 +3990,14 @@
     }
     let liveLyricsTimer = null;
     let liveElapsedSec = 0;
-    function startLiveKaraokePlayback(rid, songId, startSec = null) {
-      const me = getCurrentUser();
-      if (!me || !isUserVip(me)) { showToast('Canlı yayında karaoke altyapısı açmak için VIP veya 7 günlük deneme VIP gereklidir!', 'error'); return; }
-      const r = state.liveRooms.find(x => x.id === rid);
-      const effectiveId = (songId && songId !== 'null' && songId !== 'undefined') ? songId : (r ? r.songId : null);
-      if (!effectiveId) { showToast('Önce Şarkı Kitabından bir altyapı seçin!', 'info'); openLiveSongBookModal(rid); return; }
-      const song = getSong(effectiveId);
-      if (startSec !== null) liveElapsedSec = Math.max(0, startSec);
-      if (r) { r.isPlaying = true; r.currentTime = liveElapsedSec; saveState(); }
-      AudioEngine.startBackingTrack(song, liveElapsedSec);
-      WebRTCClient.sendSyncPlayback(songId, true, liveElapsedSec);
+    function startLiveLyricsSyncTimer() {
       if (liveLyricsTimer) clearInterval(liveLyricsTimer);
       liveLyricsTimer = setInterval(() => {
-        liveElapsedSec += 0.3;
+        const baLive = document.getElementById('kilabBackingAudio');
+        if (baLive && isFinite(baLive.currentTime) && !baLive.paused) liveElapsedSec = baLive.currentTime;
+        else liveElapsedSec += 0.3;
         const box = document.getElementById('liveLyricsBox');
-        if (!box) { clearInterval(liveLyricsTimer); return; }
+        if (!box) { clearInterval(liveLyricsTimer); liveLyricsTimer = null; return; }
         const lines = box.querySelectorAll('[id^="liveLyr_"]');
         let activeIdx = 0;
         lines.forEach((el, i) => {
@@ -3692,6 +4011,26 @@
           box.scrollTop = Math.max(0, cur.offsetTop - box.offsetTop - box.clientHeight / 2 + cur.clientHeight / 2);
         }
       }, 300);
+    }
+    function startLiveKaraokePlayback(rid, songId, startSec = null) {
+      const me = getCurrentUser();
+      if (!me || !isUserVip(me)) { showToast('Canlı yayında karaoke altyapısı açmak için VIP veya 7 günlük deneme VIP gereklidir!', 'error'); return; }
+      const r = state.liveRooms.find(x => x.id === rid);
+      const effectiveId = (songId && songId !== 'null' && songId !== 'undefined') ? songId : (r ? r.songId : null);
+      if (!effectiveId) { showToast('Önce Şarkı Kitabından bir altyapı seçin!', 'info'); openLiveSongBookModal(rid); return; }
+      const song = getSong(effectiveId);
+      if (startSec !== null) liveElapsedSec = Math.max(0, startSec);
+      if (r) {
+        r.songId = effectiveId;
+        r.isPlaying = true;
+        r.currentTime = liveElapsedSec;
+        r.musicHostId = me.id;
+        r.songStartedAt = Date.now() - liveElapsedSec * 1000;
+        saveState();
+      }
+      AudioEngine.startBackingTrack(song, liveElapsedSec);
+      WebRTCClient.sendSyncPlayback(effectiveId, true, liveElapsedSec, me.id);
+      startLiveLyricsSyncTimer();
       showToast('Altyapı ve canlı söz akışı başlatıldı!', 'info');
     }
     function seekLiveKaraoke(rid, deltaSec) {
@@ -3703,7 +4042,7 @@
       AudioEngine.stopBackingTrack();
       if (liveLyricsTimer) { clearInterval(liveLyricsTimer); liveLyricsTimer = null; }
       const r = rid ? state.liveRooms.find(x => x.id === rid) : null;
-      if (r) { r.isPlaying = false; r.currentTime = liveElapsedSec; WebRTCClient.sendSyncPlayback(r.songId, false, liveElapsedSec); saveState(); renderLiveRoomModal(); }
+      if (r) { r.isPlaying = false; r.currentTime = liveElapsedSec; r.songStartedAt = null; WebRTCClient.sendSyncPlayback(r.songId, false, liveElapsedSec, r.musicHostId || null); saveState(); renderLiveRoomModal(); }
       showToast('Altyapı duraklatıldı.', 'info');
     }
     function closeLiveSongPlayback(rid) {
@@ -3711,7 +4050,7 @@
       if (liveLyricsTimer) { clearInterval(liveLyricsTimer); liveLyricsTimer = null; }
       liveElapsedSec = 0;
       const r = rid ? state.liveRooms.find(x => x.id === rid) : null;
-      if (r) { r.isPlaying = false; r.currentTime = 0; r.songId = null; WebRTCClient.sendSyncPlayback(null, false, 0); saveState(); renderLiveRoomModal(); }
+      if (r) { r.isPlaying = false; r.currentTime = 0; r.songId = null; r.musicHostId = null; r.songStartedAt = null; WebRTCClient.sendSyncPlayback(null, false, 0, null); saveState(); renderLiveRoomModal(); }
       showToast('Şarkı kapatıldı.', 'info');
     }
     function stopLiveKaraokePlayback(rid) { closeLiveSongPlayback(rid); }
@@ -4082,7 +4421,7 @@
         const f = e.target.files[0]; if (!f) return;
         uploadDraft.audioUrl = URL.createObjectURL(f); uploadDraft.audioName = f.name;
         document.getElementById('uploadAudioStatus').textContent = '⏳ Yükleniyor: ' + f.name;
-        if (location.protocol.startsWith('http') && f.size <= 15 * 1024 * 1024) {
+        if (location.protocol.startsWith('http') && f.size <= 25 * 1024 * 1024) {
           uploadDraft.uploadingPromise = new Promise((resolve) => {
             const rd = new FileReader();
             rd.onload = async () => {
@@ -4168,7 +4507,7 @@
     function renderMessagesPage(container) {
       const me = getCurrentUser(); if (!me) { container.innerHTML = `<div class="glass p-8 rounded-2xl text-center">Mesajlar için giriş yap.</div>`; return; }
       const pendingSenders = [...new Set(state.messages.filter(m => m.to === me.id && m.requestStatus === 'pending' && !isBlocked(m.from)).map(m => m.from))];
-      const allOthers = state.users.filter(u => u.id !== me.id && !isBlocked(u.id));
+      const allOthers = state.users.filter(u => !u.frozenAt && u.id !== me.id && !isBlocked(u.id));
       const isKilabMe = (me.username || '').toLowerCase() === 'kilab';
       const inboxContacts = allOthers.filter(u => {
         if (isMutualFollow(me, u)) return true;
@@ -4325,7 +4664,7 @@
         <div class="space-y-3">
           <div class="flex justify-between items-center"><h3 class="text-base font-black">${titles[type] || 'Mesajla Paylaş'}</h3><button onclick="closeModal()" class="p-1 rounded hover:bg-white/10"><i data-lucide="x" class="w-4 h-4"></i></button></div>
           <div class="max-h-72 overflow-y-auto space-y-2">
-            ${state.users.filter(u => u.id !== me.id && !isBlocked(u.id)).map(u => `
+            ${state.users.filter(u => !u.frozenAt && u.id !== me.id && !isBlocked(u.id)).map(u => `
               <div class="flex justify-between items-center bg-kilab-surface p-2.5 rounded-xl text-xs">
                 <div class="flex items-center gap-2">${avatarHtml(u,'w-7 h-7 text-[10px]')}<span>${displayNameHtml(u)} (@${escapeHtml(u.username)})</span></div>
                 <button onclick="sendRoomShareInvite('${type}', '${targetId}', '${u.id}')" class="px-3 py-1 rounded-lg orange-btn text-white font-bold">Gönder</button>
@@ -4603,8 +4942,18 @@
       window._playerInterval = setInterval(() => {
         if (!activePlayerState || !activePlayerState.isPlaying) return;
         const ba = document.getElementById('kilabBackingAudio');
-        if (ba && isFinite(ba.currentTime) && !ba.paused) activePlayerState.currentTime = ba.currentTime;
-        else activePlayerState.currentTime += 0.25;
+        if (ba && isFinite(ba.currentTime) && !ba.paused) {
+          activePlayerState.currentTime = ba.currentTime;
+          const vpSync = document.getElementById('kilabVocalPlayer');
+          if (vpSync && vpSync.src && !vpSync.paused && isFinite(vpSync.duration) && Math.abs(vpSync.currentTime - ba.currentTime) > 0.25) {
+            try { vpSync.currentTime = Math.min(ba.currentTime, Math.max(0, vpSync.duration - 0.1)); } catch (e) {}
+          }
+          document.querySelectorAll('audio.kilab-partner-vocal').forEach(a => {
+            if (!a.paused && isFinite(a.duration) && Math.abs(a.currentTime - ba.currentTime) > 0.25) {
+              try { a.currentTime = Math.min(ba.currentTime, Math.max(0, a.duration - 0.1)); } catch (e) {}
+            }
+          });
+        } else activePlayerState.currentTime += 0.25;
         if (activePlayerState.currentTime >= activePlayerState.duration) {
           stopPerformancePreview();
           activePlayerState.isPlaying = false;
@@ -5145,20 +5494,28 @@
       `);
       lucide.createIcons();
     }
-    function freezeMyAccount() {
+    async function freezeMyAccount() {
       const m = getCurrentUser(); if (!m) return;
+      const uid = m.id;
       m.frozenAt = Date.now();
       m.freezeExpiresAt = Date.now() + 30 * 86400000;
       state.currentUserId = null;
-      saveState(); closeModal();
+      if (location.protocol.startsWith('http')) {
+        try { await fetch('/api/auth/freeze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId: uid }) }); } catch (e) {}
+      }
+      saveState(true); closeModal();
       showToast('Hesabın donduruldu. 30 gün girmezsen otomatik silinecek.', 'info');
       renderApp();
     }
-    function deleteMyAccountPermanent() {
+    async function deleteMyAccountPermanent() {
       const m = getCurrentUser(); if (!m) return;
-      state.users = state.users.filter(u => u.id !== m.id);
+      const uid = m.id;
+      if (location.protocol.startsWith('http')) {
+        try { await fetch('/api/auth/delete-account', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId: uid }) }); } catch (e) {}
+      }
+      state.users = state.users.filter(u => u.id !== uid);
       state.currentUserId = null;
-      saveState(); closeModal();
+      saveState(true); closeModal();
       showToast('Hesabın kalıcı olarak silindi.', 'info');
       renderApp();
     }
@@ -5372,6 +5729,33 @@
     document.getElementById('closeMobileDrawer').onclick = () => document.getElementById('mobileDrawer').classList.add('hidden');
 
     document.addEventListener('pointerdown', () => { if (activeLiveRoomId || activeVoiceRoomId) WebRTCClient.unlockAudio(); }, { passive: true });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && AudioEngine.ctx && AudioEngine.ctx.state === 'suspended') {
+        AudioEngine.ctx.resume().catch(() => {});
+      }
+    });
+    if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
+      navigator.mediaDevices.addEventListener('devicechange', async () => {
+        try {
+          const devs = await navigator.mediaDevices.enumerateDevices();
+          const isWired = (lbl) => /wired|headset|earpods|usb|lightning|jack|external|mikrofon|kulakl/i.test(lbl || '') && !/bluetooth|airpods|buds|freebuds/i.test(lbl || '');
+          if (AudioEngine.ctx && AudioEngine.ctx.state === 'suspended') {
+            AudioEngine.ctx.resume().catch(() => {});
+          }
+          const hasWired = devs.some(d => isWired(d.label));
+          if (AudioEngine.micStream && (activeLiveRoomId || activeVoiceRoomId)) {
+            AudioEngine.wiredHeadphoneMode = hasWired;
+            const useEc = !hasWired;
+            const ns = AudioEngine.noiseSuppressionEnabled !== false;
+            for (const tr of AudioEngine.micStream.getAudioTracks()) {
+              if (typeof tr.applyConstraints === 'function') {
+                try { await tr.applyConstraints({ echoCancellation: useEc, noiseSuppression: ns, autoGainControl: useEc && ns }); } catch (e) {}
+              }
+            }
+          }
+        } catch (e) {}
+      });
+    }
     window.onload = () => { renderApp(); lucide.createIcons(); initGlobalSync(); };
   </script>
 </body>

@@ -139,9 +139,27 @@ function ensureOfficialKilabAccount(st) {
   return st;
 }
 
+function purgeExpiredFrozenUsers(st) {
+  if (!st || !Array.isArray(st.users)) return st;
+  const now = Date.now();
+  const expiredIds = [];
+  st.users = st.users.filter(u => {
+    if (u && u.frozenAt && u.freezeExpiresAt && now >= u.freezeExpiresAt && !u.isOfficialAdminAccount) {
+      expiredIds.push(u.id);
+      return false;
+    }
+    return true;
+  });
+  if (expiredIds.length) {
+    st.deletedUserIds = Array.from(new Set([...(st.deletedUserIds || []), ...expiredIds])).slice(-1000);
+  }
+  return st;
+}
+
 function migrateUsers(st) {
   if (!st) return st;
   st = ensureOfficialKilabAccount(st);
+  st = purgeExpiredFrozenUsers(st);
   if (!Array.isArray(st.users)) return st;
   let maxUid = st.users.reduce((mx, u) => {
     const n = Number(u.uid);
@@ -378,9 +396,13 @@ function sanitizeUserForPublic(u, viewerId) {
 
 function sanitizeStateForClient(st, viewerId) {
   if (!st) return null;
+  purgeExpiredFrozenUsers(st);
+  const delSet = new Set(st.deletedUserIds || []);
   return {
     ...st,
-    users: (st.users || []).map(u => sanitizeUserForPublic(u, viewerId)),
+    users: (st.users || [])
+      .filter(u => u && !delSet.has(u.id) && (!u.frozenAt || (viewerId && u.id === viewerId)))
+      .map(u => sanitizeUserForPublic(u, viewerId)),
     messages: viewerId
       ? (st.messages || []).filter(m => m.from === viewerId || m.to === viewerId)
       : [],
@@ -646,6 +668,77 @@ app.post('/api/auth/update-profile', async (req, res) => {
 });
 
 // Admin Panel: kullanıcıya şifre & e-posta atama + resmi @kilab mesajı gönderme
+function cleanupDeletedUserRefs(st, userId) {
+  if (!st || !userId) return;
+  st.deletedUserIds = Array.from(new Set([...(st.deletedUserIds || []), userId])).slice(-1000);
+  st.users = (st.users || []).filter(u => u.id !== userId).map(u => ({
+    ...u,
+    followers: (u.followers || []).filter(id => id !== userId),
+    following: (u.following || []).filter(id => id !== userId),
+    blockedUsers: (u.blockedUsers || []).filter(id => id !== userId)
+  }));
+  (st.liveRooms || []).forEach(r => {
+    r.activeParticipants = (r.activeParticipants || []).filter(id => id !== userId);
+    r.micQueue = (r.micQueue || []).filter(id => id !== userId);
+    r.mic2PendingRequests = (r.mic2PendingRequests || []).filter(id => id !== userId);
+    if (r.mic1UserId === userId) r.mic1UserId = null;
+    if (r.mic2UserId === userId) r.mic2UserId = null;
+  });
+  (st.voiceRooms || []).forEach(v => {
+    v.activeParticipants = (v.activeParticipants || []).filter(id => id !== userId);
+    v.seats = (v.seats || []).map(s => s === userId ? null : s);
+  });
+}
+
+app.post('/api/auth/freeze', async (req, res) => {
+  await cloudLoadPromise;
+  const { userId } = req.body || {};
+  if (!sharedState || !Array.isArray(sharedState.users) || !userId) {
+    return res.status(400).json({ ok: false, error: 'Geçersiz istek.' });
+  }
+  const u = sharedState.users.find(x => x.id === userId);
+  if (!u) return res.status(404).json({ ok: false, error: 'Kullanıcı bulunamadı.' });
+  if (u.isOfficialAdminAccount) return res.status(403).json({ ok: false, error: 'Resmi hesap dondurulamaz.' });
+  u.frozenAt = Date.now();
+  u.freezeExpiresAt = Date.now() + 30 * 86400000;
+  u.isOnline = false;
+  persistSharedState(sharedState);
+  await pushCloudNow().catch(() => {});
+  broadcastState();
+  res.json({ ok: true });
+});
+
+app.post('/api/auth/delete-account', async (req, res) => {
+  await cloudLoadPromise;
+  const { userId } = req.body || {};
+  if (!sharedState || !Array.isArray(sharedState.users) || !userId) {
+    return res.status(400).json({ ok: false, error: 'Geçersiz istek.' });
+  }
+  const u = sharedState.users.find(x => x.id === userId);
+  if (!u) return res.status(404).json({ ok: false, error: 'Kullanıcı bulunamadı.' });
+  if (u.isOfficialAdminAccount) return res.status(403).json({ ok: false, error: 'Resmi hesap silinemez.' });
+  cleanupDeletedUserRefs(sharedState, userId);
+  persistSharedState(sharedState);
+  await pushCloudNow().catch(() => {});
+  broadcastState();
+  res.json({ ok: true });
+});
+
+app.post('/api/admin/delete-user', async (req, res) => {
+  await cloudLoadPromise;
+  const { userId } = req.body || {};
+  if (!sharedState || !Array.isArray(sharedState.users) || !userId) {
+    return res.status(400).json({ ok: false, error: 'Geçersiz istek.' });
+  }
+  const u = sharedState.users.find(x => x.id === userId);
+  if (u && u.isOfficialAdminAccount) return res.status(403).json({ ok: false, error: 'Resmi hesap silinemez.' });
+  cleanupDeletedUserRefs(sharedState, userId);
+  persistSharedState(sharedState);
+  await pushCloudNow().catch(() => {});
+  broadcastState();
+  res.json({ ok: true });
+});
+
 app.post('/api/admin/delete-song', async (req, res) => {
   await cloudLoadPromise;
   const { songId } = req.body || {};
@@ -1075,21 +1168,66 @@ app.get('/api/ice-servers', (req, res) => {
   res.json({ ok: true, iceServers: servers });
 });
 
+const AUDIO_EXT_MAP = { mpeg: 'mp3', mp3: 'mp3', mp4: 'm4a', 'x-m4a': 'm4a', m4a: 'm4a', aac: 'aac', wav: 'wav', 'x-wav': 'wav', ogg: 'ogg', webm: 'webm', flac: 'flac', opus: 'ogg', quicktime: 'm4a' };
+const AUDIO_MIME_MAP = { mp3: 'audio/mpeg', m4a: 'audio/mp4', mp4: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', webm: 'audio/webm', flac: 'audio/flac', opus: 'audio/ogg' };
+function mimeTypeForExt(ext) {
+  return AUDIO_MIME_MAP[String(ext || '').toLowerCase()] || 'audio/mpeg';
+}
+
 app.post('/api/audio/upload', rateLimit(20, 60000), async (req, res) => {
   try {
-    const { dataUrl, fileName } = req.body || {};
-    const m = String(dataUrl || '').match(/^data:([a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+_-]+)(?:;[^,]*)?;base64,(.+)$/);
-    if (!m) return res.status(400).json({ ok: false, error: 'Geçersiz ses dosyası formatı.' });
-    const fullMime = (m[1] || 'audio/mpeg').toLowerCase();
-    const mimeSub = fullMime.split('/')[1] || 'mpeg';
-    const fnExt = String(fileName || '').split('.').pop().toLowerCase().replace(/[^a-z0-9]/g, '');
-    const extMap = { mpeg: 'mp3', mp3: 'mp3', mp4: 'm4a', 'x-m4a': 'm4a', m4a: 'm4a', aac: 'aac', wav: 'wav', 'x-wav': 'wav', ogg: 'ogg', webm: 'webm', flac: 'flac', quicktime: 'm4a' };
-    const ext = (['mp3','m4a','aac','wav','ogg','webm','flac','opus','mp4'].includes(fnExt) ? fnExt : (extMap[mimeSub] || mimeSub.replace(/[^a-z0-9]/g, '').slice(0, 8) || 'mp3'));
-    const contentTypeMap = { mp3: 'audio/mpeg', m4a: 'audio/mp4', mp4: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', webm: 'audio/webm', flac: 'audio/flac', opus: 'audio/ogg' };
-    const uploadMime = fullMime.startsWith('audio/') ? fullMime : (contentTypeMap[ext] || 'audio/mpeg');
-    const buf = Buffer.from(m[2], 'base64');
+    await cloudLoadPromise;
+    const reqUserId = String(req.headers['x-user-id'] || (req.body && req.body.userId) || '').trim();
+    if (reqUserId && sharedState && Array.isArray(sharedState.users)) {
+      const actor = sharedState.users.find(u => u.id === reqUserId);
+      if (!actor || actor.banned || actor.frozenAt) {
+        return res.status(403).json({ ok: false, error: 'Bu hesap ile ses yükleme yetkiniz yok.' });
+      }
+    }
+
+    const reqCt = String(req.headers['content-type'] || '').toLowerCase();
+    let buf = null;
+    let fileName = '';
+    let fullMime = 'audio/mpeg';
+
+    if (reqCt.startsWith('audio/') || reqCt.startsWith('application/octet-stream')) {
+      fileName = decodeURIComponent(String(req.headers['x-file-name'] || 'upload.webm'));
+      fullMime = reqCt.split(';')[0].trim();
+      const rawChunks = [];
+      let totalBytes = 0;
+      const MAX_BYTES = 25 * 1024 * 1024;
+      await new Promise((resolve, reject) => {
+        req.on('data', (chunk) => {
+          totalBytes += chunk.length;
+          if (totalBytes > MAX_BYTES) {
+            reject(new Error('PAYLOAD_TOO_LARGE'));
+            req.destroy();
+            return;
+          }
+          rawChunks.push(chunk);
+        });
+        req.on('end', resolve);
+        req.on('error', reject);
+      });
+      buf = Buffer.concat(rawChunks);
+    } else {
+      const body = req.body || {};
+      fileName = body.fileName || '';
+      const m = String(body.dataUrl || '').match(/^data:([a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+_-]+)(?:;[^,]*)?;base64,(.+)$/);
+      if (!m) return res.status(400).json({ ok: false, error: 'Geçersiz ses dosyası formatı.' });
+      fullMime = (m[1] || 'audio/mpeg').toLowerCase();
+      buf = Buffer.from(m[2], 'base64');
+    }
+
+    if (!buf || !buf.length) return res.status(400).json({ ok: false, error: 'Boş ses verisi.' });
     if (buf.length > 25 * 1024 * 1024) return res.status(413).json({ ok: false, error: 'Ses dosyası en fazla 25MB olabilir.' });
+
+    const mimeSub = (fullMime.split('/')[1] || 'mpeg').split(';')[0].trim();
+    const fnExt = String(fileName || '').split('.').pop().toLowerCase().replace(/[^a-z0-9]/g, '');
+    const ext = (['mp3','m4a','aac','wav','ogg','webm','flac','opus','mp4'].includes(fnExt) ? fnExt : (AUDIO_EXT_MAP[mimeSub] || mimeSub.replace(/[^a-z0-9]/g, '').slice(0, 8) || 'mp3'));
+    const uploadMime = fullMime.startsWith('audio/') ? fullMime : mimeTypeForExt(ext);
     const id = 'aud_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7) + '.' + ext;
+
     if (SUPABASE_URL && SUPABASE_KEY) {
       try {
         let upRes = await fetch(`${SUPABASE_URL}/storage/v1/object/kilab-audio/${id}`, {
@@ -1100,7 +1238,6 @@ app.post('/api/audio/upload', rateLimit(20, 60000), async (req, res) => {
         if (!upRes.ok) {
           const errTxt = await upRes.text().catch(() => '');
           console.warn('Supabase ses yükleme yanıtı:', upRes.status, errTxt.slice(0, 150));
-          // Bucket yoksa otomatik oluştur ve tekrar dene
           await fetch(`${SUPABASE_URL}/storage/v1/bucket`, {
             method: 'POST',
             headers: supabaseHeaders({ 'Content-Type': 'application/json' }),
@@ -1114,24 +1251,51 @@ app.post('/api/audio/upload', rateLimit(20, 60000), async (req, res) => {
         }
         if (upRes.ok) {
           const pubUrl = `${SUPABASE_URL}/storage/v1/object/public/kilab-audio/${id}`;
-          return res.json({ ok: true, id, url: pubUrl, name: String(fileName || id) });
+          return res.json({ ok: true, id, url: pubUrl, name: String(fileName || id), size: buf.length, mime: uploadMime });
         }
       } catch (se) { console.warn('Supabase ses yükleme uyarısı:', se.message); }
     }
     fs.writeFileSync(path.join(AUDIO_DIR, id), buf);
-    res.json({ ok: true, id, url: '/api/audio/' + id, name: String(fileName || id) });
+    res.json({ ok: true, id, url: '/api/audio/' + id, name: String(fileName || id), size: buf.length, mime: uploadMime });
   } catch (e) {
+    if (e && e.message === 'PAYLOAD_TOO_LARGE') {
+      return res.status(413).json({ ok: false, error: 'Ses dosyası en fazla 25MB olabilir.' });
+    }
     res.status(500).json({ ok: false, error: 'Ses yüklenemedi.' });
   }
 });
 
 app.get('/api/audio/:id', (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Accept-Ranges, Content-Length');
   const safeId = path.basename(String(req.params.id || ''));
   const filePath = path.join(AUDIO_DIR, safeId);
   if (safeId && fs.existsSync(filePath)) {
+    const stat = fs.statSync(filePath);
+    const total = stat.size;
+    const ext = path.extname(safeId).slice(1).toLowerCase();
+    const contentType = mimeTypeForExt(ext);
+    res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader('Cache-Control', 'public, max-age=86400');
-    return res.sendFile(filePath);
+    res.setHeader('Content-Type', contentType);
+    const range = req.headers.range;
+    if (range) {
+      const m = String(range).match(/bytes=(\d*)-(\d*)/);
+      if (m) {
+        const start = m[1] ? parseInt(m[1], 10) : 0;
+        const end = m[2] ? Math.min(parseInt(m[2], 10), total - 1) : (total - 1);
+        if (isNaN(start) || isNaN(end) || start > end || start >= total) {
+          res.setHeader('Content-Range', `bytes */${total}`);
+          return res.status(416).end();
+        }
+        res.status(206);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+        res.setHeader('Content-Length', String(end - start + 1));
+        return fs.createReadStream(filePath, { start, end }).pipe(res);
+      }
+    }
+    res.setHeader('Content-Length', String(total));
+    return fs.createReadStream(filePath).pipe(res);
   }
   if (safeId && SUPABASE_URL) {
     return res.redirect(302, `${SUPABASE_URL}/storage/v1/object/public/kilab-audio/${safeId}`);
@@ -1326,12 +1490,21 @@ app.post('/api/state', async (req, res) => {
   const viewerId = req.body.viewerId || null;
 
   const fromAdmin = req.body.fromAdmin === true;
+  const delUserSet = new Set((sharedState && sharedState.deletedUserIds) || []);
   if (sharedState && Array.isArray(sharedState.users) && Array.isArray(incoming.users)) {
     const prevUsersMap = new Map(sharedState.users.map(u => [u.id, u]));
-    const incomingIds = new Set(incoming.users.map(u => u.id));
+    if (fromAdmin) {
+      const incUidSet = new Set(incoming.users.map(u => u && u.id).filter(Boolean));
+      for (const prevU of sharedState.users) {
+        if (prevU && prevU.id && !incUidSet.has(prevU.id)) delUserSet.add(prevU.id);
+      }
+    }
+    const incomingIds = new Set(incoming.users.map(u => u && u.id).filter(Boolean));
     incoming.users = incoming.users.map(u => {
+      if (!u || !u.id || (!fromAdmin && delUserSet.has(u.id))) return null;
       const prev = prevUsersMap.get(u.id);
       if (!prev) {
+        if (!fromAdmin) return null;
         if (u.password && !u.passwordHash) u.passwordHash = hashPassword(u.password);
         return u;
       }
@@ -1371,7 +1544,8 @@ app.post('/api/state', async (req, res) => {
         recordUserNetwork(merged, ip, u.deviceId);
       }
       return merged;
-    });
+    }).filter(Boolean);
+    incoming.deletedUserIds = Array.from(delUserSet).slice(-1000);
     if (!fromAdmin) {
       for (const prevU of sharedState.users) {
         if (!incomingIds.has(prevU.id)) incoming.users.push(prevU);
@@ -1564,23 +1738,45 @@ const rooms = new Map();
 
 wss.on('connection', (ws) => {
   let currentRoom = null;
+  let wsUserId = null;
   let peerId = 'peer_' + Math.random().toString(36).slice(2, 10);
 
   ws.on('message', (raw) => {
     try {
       const msg = JSON.parse(raw);
+      if (msg.type === 'time-sync-req') {
+        if (ws.readyState === 1) {
+          ws.send(JSON.stringify({ type: 'time-sync-res', clientTs: msg.clientTs, serverTime: Date.now() }));
+        }
+        return;
+      }
       if (msg.type === 'join-room') {
         currentRoom = msg.roomId;
+        if (msg.userId) wsUserId = String(msg.userId);
         if (!rooms.has(currentRoom)) rooms.set(currentRoom, new Map());
         rooms.get(currentRoom).set(peerId, ws);
         for (const [id, client] of rooms.get(currentRoom)) {
           if (id !== peerId && client.readyState === 1) {
-            client.send(JSON.stringify({ type: 'peer-joined', peerId, roomId: currentRoom }));
+            client.send(JSON.stringify({ type: 'peer-joined', peerId, roomId: currentRoom, userId: wsUserId }));
           }
         }
         return;
       }
 
+      if (msg.type === 'sync-playback' && currentRoom && currentRoom.startsWith('live_') && sharedState && Array.isArray(sharedState.liveRooms)) {
+        const lid = currentRoom.slice(5);
+        const lr = sharedState.liveRooms.find(x => x.id === lid);
+        if (lr) {
+          const actorId = wsUserId || msg.musicHostId || null;
+          const isAuthorizedOnStage = !actorId || lr.hostId === actorId || lr.mic1UserId === actorId || lr.mic2UserId === actorId;
+          if (!isAuthorizedOnStage) return;
+          if (msg.songId !== undefined) lr.songId = msg.songId;
+          lr.isPlaying = !!msg.playing;
+          lr.currentTime = Number(msg.currentTime || 0);
+          lr.musicHostId = msg.musicHostId || null;
+          lr.songStartedAt = msg.playing ? (Date.now() - lr.currentTime * 1000) : null;
+        }
+      }
       if (currentRoom && rooms.has(currentRoom)) {
         const roomPeers = rooms.get(currentRoom);
         if (msg.targetPeerId && roomPeers.has(msg.targetPeerId)) {

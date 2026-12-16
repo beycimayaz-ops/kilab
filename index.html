@@ -218,8 +218,8 @@
           <button data-tab="feed" class="nav-tab flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-left transition"><i data-lucide="flame" class="w-4 h-4"></i> Akış</button>
           <button data-tab="duets" class="nav-tab flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-left transition"><i data-lucide="mic-2" class="w-4 h-4"></i> Düetler Ve Performanslar</button>
           <button data-tab="catalog" class="nav-tab flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-left transition"><i data-lucide="disc-3" class="w-4 h-4 text-slate-300"></i> Altyapı Kataloğu</button>
-          <button data-tab="live" class="nav-tab flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-left transition"><i data-lucide="radio" class="w-4 h-4 text-orange-400"></i> Canlı Yayın Sahnesi</button>
-          <button data-tab="voicechat" class="nav-tab flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-left transition"><i data-lucide="users" class="w-4 h-4 text-slate-300"></i> Sesli Sohbet</button>
+          <button data-tab="live" class="nav-tab flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-left transition"><i data-lucide="radio" class="w-4 h-4 text-orange-400"></i> Canlı Yayın Sahnesi <span class="nav-cnt text-orange-400 font-bold ml-1"></span></button>
+          <button data-tab="voicechat" class="nav-tab flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-left transition"><i data-lucide="users" class="w-4 h-4 text-slate-300"></i> Sesli Sohbet <span class="nav-cnt text-orange-400 font-bold ml-1"></span></button>
           <button data-tab="upload" class="nav-tab flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-left transition"><i data-lucide="upload-cloud" class="w-4 h-4"></i> Altyapı Yükle</button>
           <button data-tab="messages" class="nav-tab flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-left transition">
             <i data-lucide="message-circle" class="w-4 h-4"></i> Mesajlar
@@ -394,7 +394,13 @@
       const mySessionId = (() => { try { return localStorage.getItem(SESSION_KEY) || state.currentUserId; } catch (e) { return state.currentUserId; } })();
       const keepTab = state.activeTab, keepView = state.viewingUserId, keepChat = state.activeChatUserId, keepSearch = state.searchQuery, keepDismiss = state.announcementDismissedText;
       const wasInLiveId = activeLiveRoomId;
+      const _prevPV = Array.isArray(state.profileViews) ? state.profileViews : [];
       state = cleanExpired({ ...getDefaultState(), ...remote });
+      if (_prevPV.length) {
+        const pvMap = new Map();
+        [..._prevPV, ...(state.profileViews || [])].forEach(v => { if (v && v.id) pvMap.set(v.id, v); });
+        state.profileViews = Array.from(pvMap.values()).filter(v => Date.now() - (v.viewedAt || 0) < 30 * 86400000).sort((a, b) => (b.viewedAt || 0) - (a.viewedAt || 0));
+      }
       const delSongSet = new Set(state.deletedSongIds || []);
       if (delSongSet.size) state.songs = (state.songs || []).filter(s => s && s.id && !delSongSet.has(s.id));
       state.currentUserId = (mySessionId && state.users.some(u => u.id === mySessionId)) ? mySessionId : null;
@@ -2119,6 +2125,22 @@
             aud.muted = false;
             aud.volume = 1.0;
             aud.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;';
+            try {
+              const _isIOSR = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+              if (!_isIOSR && e.streams && e.streams[0]) {
+                const ctx = AudioEngine.ensureCtx();
+                if (ctx) {
+                  aud.muted = true;
+                  const rSrc = ctx.createMediaStreamSource(e.streams[0]);
+                  const rGain = ctx.createGain();
+                  rGain.gain.value = 2.1 * (AudioEngine.roomMasterVolume || 1.0);
+                  const rComp = ctx.createDynamicsCompressor();
+                  rComp.threshold.value = -16; rComp.ratio.value = 3;
+                  rSrc.connect(rGain); rGain.connect(rComp); rComp.connect(ctx.destination);
+                  aud._kilabGainNode = rGain;
+                }
+              }
+            } catch (ge) {}
             document.body.appendChild(aud);
           }
           aud.srcObject = (e.streams && e.streams[0]) ? e.streams[0] : new MediaStream([e.track]);
@@ -2186,7 +2208,7 @@
     // =========================================================================
     function getCurrentUser() { return state.users.find(u => u.id === state.currentUserId) || null; }
     function getUser(id) { return state.users.find(u => u.id === id) || { id: 'unknown', displayName: 'Bilinmeyen', username: 'anonim', initials: '??', avatarBg: 'from-slate-700 to-slate-900', verified: 'none', activeFrame: 'none', earnedFrames: [], followers: [], following: [], blockedUsers: [], coins: 0, giftsReceived: 0 }; }
-    function getSong(id) { return state.songs.find(s => String(s.id) === String(id)) || state.songs[0] || { id: 'none', title: 'Altyapı', artist: 'KILAB', duration: 30, bpm: 100, baseFreq: 261.63, lyrics: [] }; }
+    function getSong(id) { return state.songs.find(s => String(s.id) === String(id)) || { id: String(id || 'none'), title: 'Kaldırılmış Altyapı', artist: 'KILAB', duration: 30, bpm: 100, baseFreq: 261.63, lyrics: [] }; }
     function isPerfBlocked(p) { if (!p) return true; if (isBlocked(p.ownerId)) return true; return (p.partners || []).some(pid => isBlocked(pid)); }
     function isBlocked(uid) {
       const me = getCurrentUser();
@@ -2344,11 +2366,15 @@
       const um = me ? state.messages.filter(m => m.to === me.id && !m.read).length : 0;
       const mb = document.getElementById('msgUnreadBadge');
       if (mb) { mb.textContent = um; mb.classList.toggle('hidden', um === 0); }
-      const un = me ? state.notifications.filter(n => !n.read).length : 0;
+      const un = me ? state.notifications.filter(n => !n.read && (!n.toUserId || n.toUserId === me.id)).length : 0;
       const nb = document.getElementById('notifBadge');
       if (nb) { nb.textContent = un; nb.classList.toggle('hidden', un === 0); }
       document.getElementById('sidebarCoins').textContent = me ? `${me.coins.toLocaleString('tr-TR')} 🪙` : '0 🪙';
       document.getElementById('sidebarVipStatus').textContent = me ? `Durum: ${getVipLabel(me)}` : 'Misafir';
+      const liveCnt = (state.liveRooms || []).filter(r => !isBlocked(r.hostId) && (!r.isHidden || (me && (r.hostId === me.id || (r.invitedUserIds || []).includes(me.id) || me.isOfficialAdminAccount)))).length;
+      const voiceCnt = (state.voiceRooms || []).filter(v => !isBlocked(v.ownerId) && (!v.isHidden || (me && (v.ownerId === me.id || (v.invitedUserIds || []).includes(me.id) || me.isOfficialAdminAccount)))).length;
+      document.querySelectorAll('.nav-tab[data-tab="live"]').forEach(b => { const sp = b.querySelector('.nav-cnt'); if (sp) sp.textContent = liveCnt ? `(${liveCnt})` : ''; });
+      document.querySelectorAll('.nav-tab[data-tab="voicechat"]').forEach(b => { const sp = b.querySelector('.nav-cnt'); if (sp) sp.textContent = voiceCnt ? `(${voiceCnt})` : ''; });
     }
 
     function renderApp() {
@@ -3739,7 +3765,7 @@
         revokeStudioLocalPreview();
         const latBase = (ctx && typeof ctx.baseLatency === 'number' ? ctx.baseLatency : 0.02);
         const latOut = (ctx && typeof ctx.outputLatency === 'number' ? ctx.outputLatency : 0.03);
-        studioState.latencyOffsetSec = Math.max(0.06, Math.min(0.18, Number((latBase + latOut + 0.04).toFixed(3))));
+        studioState.latencyOffsetSec = 0;
         studioState.isRecording = true; studioState.isPaused = false; studioState.hasStarted = true;
         studioState.elapsed = 0; studioState.vocalSegments = []; studioState.currentSegStart = 0; studioState.currentChunks = []; studioState.mixChunks = [];
         RecordingEngine.reset();
@@ -4410,7 +4436,7 @@
               </div>
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
-              <button onclick="openRoomGiftPicker('live', '${r.id}')" class="px-2 py-1 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-bold flex items-center gap-1">🎁 <span>${(getUser(r.hostId).liveGifts || 0)}</span></button>
+              <button onclick="openRoomGiftPicker('live', '${r.id}')" class="px-2 py-1 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-bold flex items-center gap-1">🎁 <span>${(r.gifts || 0)}</span></button>
               <button onclick="openRoomParticipantsModal('live', '${r.id}')" class="px-2 py-1 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-bold flex items-center gap-1">👥 <span>${(r.activeParticipants || []).length}</span></button>
               <button onclick="closeLiveRoomModal()" class="px-2.5 py-1 rounded-full bg-rose-600/85 hover:bg-rose-600 text-[11px] font-black">🚪 Ayrıl</button>
             </div>
@@ -4541,7 +4567,7 @@
               ${(onMic1 || onMic2) ? `<button onclick="openLiveEffectsModal('${r.id}')" class="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-base border border-white/15" title="Ses Efektleri">🎛️</button>` : `<button onclick="joinMicQueue('${r.id}')" class="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-base border border-white/15" title="Sıraya Gir">🙋</button>`}
               <button onclick="openRoomGiftPicker('live', '${r.id}')" class="w-12 h-12 rounded-full bg-gradient-to-tr from-amber-500 to-orange-500 flex items-center justify-center text-xl shadow-lg shadow-orange-500/30 border border-white/25" title="Hediye Gönder">🎁</button>
               <button onclick="${(onMic1 || onMic2) ? `liveSongSearch=''; openLiveSongBookModal('${r.id}');` : `openLiveQueueAndModModal('${r.id}')`}" class="w-12 h-12 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-xl border border-white/25" title="${(onMic1 || onMic2) ? 'Şarkı Kitabı' : 'Sahne Sırası'}">${(onMic1 || onMic2) ? '🎵' : '📋'}</button>
-              ${(onMic1 || onMic2) ? `<button onclick="WebRTCClient.toggleLocalMic()" class="w-10 h-10 rounded-full ${WebRTCClient.micMuted ? 'bg-rose-600/80' : 'bg-emerald-600/80'} flex items-center justify-center text-base border border-white/15" title="Mikrofon Aç/Kapat">🎙️</button>` : `<button onclick="WebRTCClient.unlockAudio(); showToast('Canlı yayın sesi açıldı!', 'success');" class="w-10 h-10 rounded-full bg-emerald-600/80 hover:bg-emerald-500 flex items-center justify-center text-base border border-white/15" title="Sesi Aç">🔊</button><button onclick="requestMic2('${r.id}')" class="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-base border border-white/15" title="2. Mikrofon İste">🎤</button>`}
+              ${(onMic1 || onMic2) ? `<button onclick="WebRTCClient.toggleLocalMic()" class="w-10 h-10 rounded-full ${WebRTCClient.micMuted ? 'bg-rose-600/80' : 'bg-emerald-600/80'} flex items-center justify-center text-base border border-white/15" title="Mikrofon Aç/Kapat">🎙️</button>` : `<button onclick="requestMic2('${r.id}')" class="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-base border border-white/15" title="2. Mikrofon İste">🎤</button>`}
             </div>
             <div class="text-center text-[10px] text-slate-400 font-semibold">🎧 Kablolu Kulaklık Önerilir${(onMic1 || onMic2) ? ' • Gürültü Engelleyici Aktif' : ''}</div>
           </div>
@@ -4868,9 +4894,12 @@
               <div class="text-[11px] text-slate-400">Oda UID: ${escapeHtml(String(v.roomUid || v.id))}</div>
             </div>
             <div class="flex flex-wrap items-center gap-1.5">
-              ${isSeated ? `<button onclick="toggleVoiceSelfMute('${v.id}')" class="px-2.5 py-1.5 rounded-xl border text-[11px] font-bold ${isSelfMuted ? 'bg-rose-500/20 border-rose-400 text-rose-300' : 'bg-emerald-500/20 border-emerald-400 text-emerald-300'}">${isSelfMuted ? '🔇 Mik Kapalı' : '🎙️ Mik Açık'}</button>` : ''}
-              <button onclick="toggleRoomMonitor('voice')" class="px-2.5 py-1.5 rounded-xl border text-[11px] font-bold ${AudioEngine.monitorEnabled ? 'bg-orange-500/20 border-orange-400 text-orange-300' : 'bg-kilab-surface border-kilab-border text-slate-300'}">🎧 Geri Besleme: ${AudioEngine.monitorEnabled ? 'AÇIK' : 'KAPALI'}</button><button onclick="AudioEngine.toggleNoiseSuppression()" class="px-2 py-1.5 rounded-xl border text-[10px] font-bold ${AudioEngine.noiseSuppressionEnabled ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300' : 'bg-white/10 border-white/15 text-slate-300'}">🔇 Gürültü Engelleyici: ${AudioEngine.noiseSuppressionEnabled ? 'AÇIK' : 'KAPALI'}</button>
-              <button onclick="openAudioDevicePickerModal()" class="px-2 py-1.5 rounded-xl bg-white/10 text-[11px] font-bold" title="Kulaklık / Mikrofon Seç">🎧</button>
+              ${isSeated ? `
+                <button onclick="toggleVoiceSelfMute('${v.id}')" class="px-2.5 py-1.5 rounded-xl border text-[11px] font-bold ${isSelfMuted ? 'bg-rose-500/20 border-rose-400 text-rose-300' : 'bg-emerald-500/20 border-emerald-400 text-emerald-300'}">${isSelfMuted ? '🔇 Mik Kapalı' : '🎙️ Mik Açık'}</button>
+                <button onclick="toggleRoomMonitor('voice')" class="px-2.5 py-1.5 rounded-xl border text-[11px] font-bold ${AudioEngine.monitorEnabled ? 'bg-orange-500/20 border-orange-400 text-orange-300' : 'bg-kilab-surface border-kilab-border text-slate-300'}">🎧 Geri Besleme: ${AudioEngine.monitorEnabled ? 'AÇIK' : 'KAPALI'}</button>
+                <button onclick="AudioEngine.toggleNoiseSuppression()" class="px-2 py-1.5 rounded-xl border text-[10px] font-bold ${AudioEngine.noiseSuppressionEnabled ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300' : 'bg-white/10 border-white/15 text-slate-300'}">🔇 Gürültü Engelleyici: ${AudioEngine.noiseSuppressionEnabled ? 'AÇIK' : 'KAPALI'}</button>
+                <button onclick="openAudioDevicePickerModal()" class="px-2 py-1.5 rounded-xl bg-white/10 text-[11px] font-bold" title="Kulaklık / Mikrofon Seç">🎧</button>
+              ` : ''}
               <button onclick="openShareInviteModal('voice', '${v.id}')" class="px-2.5 py-1.5 rounded-xl bg-white/10 text-[11px] font-bold">📩 Davet</button>
               ${isMod ? `<button onclick="openVoiceInfoModal('${v.id}')" class="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-[11px] font-bold">⋮ Oda Ayarları</button>` : `<button onclick="openReportTargetModal('Sesli Oda', '${v.id}')" class="px-2.5 py-1.5 rounded-xl bg-white/10 text-rose-300 text-[11px] font-bold">🚩 Şikayet</button>`}
               <button onclick="closeVoiceRoomModal()" class="px-2.5 py-1.5 rounded-xl bg-rose-600/80 hover:bg-rose-600 text-white text-[11px] font-bold">🚪 Ayrıl</button>
@@ -4926,7 +4955,7 @@
 
           <!-- Text Chat -->
           <div class="bg-kilab-surface rounded-xl p-3 border border-kilab-border space-y-2">
-            <div id="voiceChatBox" class="h-28 overflow-y-auto space-y-1 text-xs">${(v.messages||[]).filter(m => !isBlocked(m.userId) && (!voiceJoinedAt || (m.createdAt || 0) >= voiceJoinedAt)).map(m => m.isSystemAdminNotice ? `<div class="text-amber-300 font-bold">⬛✓ ${escapeHtml(m.text)}</div>` : (m.isSystemEvent ? `<div class="text-slate-400 italic">${escapeHtml(m.text)}</div>` : `<div><strong class="text-orange-400">${escapeHtml(getUser(m.userId).displayName)}:</strong> ${escapeHtml(m.text)}</div>`)).join('')}</div>
+            <div id="voiceChatBox" class="h-28 overflow-y-auto space-y-1 text-xs">${(v.messages||[]).filter(m => !isBlocked(m.userId) && (!voiceJoinedAt || (m.createdAt || 0) >= voiceJoinedAt)).map(m => m.isSystemAdminNotice ? `<div class="text-amber-300 font-bold">⬛✓ ${escapeHtml(m.text)}</div>` : (m.isSystemEvent ? `<div class="text-slate-400 italic">${escapeHtml(m.text)}</div>` : `<div data-msg-id="${escapeHtml(m.id || '')}"><strong class="text-orange-400">${escapeHtml(getUser(m.userId).displayName)}:</strong> ${escapeHtml(m.text)}</div>`)).join('')}</div>
             <div class="flex gap-2">
               <input id="voiceChatIn" type="text" placeholder="Sesli oda sohbetine yaz..." class="flex-1 bg-kilab-card border border-kilab-border rounded-lg px-3 py-1.5 text-xs" />
               <button id="voiceChatSend" class="px-3.5 py-1.5 rounded-lg orange-btn text-xs font-bold text-white">Gönder</button>
@@ -4941,12 +4970,13 @@
         const txt = inp ? inp.value.trim() : ''; if (!txt || !me) return;
         if ((v.mutedUsers || []).includes(me.id)) { showToast('Bu odada susturuldun!', 'error'); return; }
         inp.value = '';
-        const msgObj = { id: 'vc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5), userId: me.id, text: txt, time: 'Şimdi' };
+        const msgObj = { id: 'vc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5), userId: me.id, text: txt, time: 'Şimdi', createdAt: Date.now() };
         v.messages = v.messages || [];
         v.messages.push(msgObj);
         const box = document.getElementById('voiceChatBox');
-        if (box) {
+        if (box && !box.querySelector(`[data-msg-id="${msgObj.id}"]`)) {
           const row = document.createElement('div');
+          row.dataset.msgId = msgObj.id;
           row.innerHTML = `<strong class="text-orange-400">${escapeHtml(me.displayName)}:</strong> ${escapeHtml(txt)}`;
           box.appendChild(row);
           box.scrollTop = box.scrollHeight;
@@ -5343,7 +5373,7 @@
                   <div class="ring-4 ring-kilab-bg rounded-full">${avatarHtml(user, 'w-20 h-20 text-2xl')}</div>
                   <div>
                     <div class="flex items-center gap-2 flex-wrap"><h1 class="text-xl font-black">${displayNameHtml(user)}</h1>${renderBadges(user)}</div>
-                    <p class="text-xs text-slate-400">@${escapeHtml(user.username)}</p>
+                    <div class="flex items-center gap-2 flex-wrap"><p class="text-xs text-slate-400">@${escapeHtml(user.username)}</p>${(!isMe && me && (me.followers || []).includes(user.id)) ? '<span class="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-bold">Seni takip ediyor</span>' : ''}</div>
                     ${(() => { const admRanks = ['Lider Admin','Admin','Canlı Yayın Admini','Sesli Sohbet Odası Admini','Müfettiş Admin','Admin Yardımcısı','Moderatör','Sahne Sorumlusu']; const isAdmRank = admRanks.includes(user.activeTitle); return (user.activeTitle && (!user.titleExpiresAt || Date.now() < user.titleExpiresAt || isAdmRank)) ? `<div class="mt-1 mr-1 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full ${isAdmRank ? 'bg-black border border-slate-300 text-white shadow-[0_0_10px_rgba(255,255,255,0.2)]' : 'bg-orange-500/20 border border-orange-400/40 text-orange-200'} text-[11px] font-black">${isAdmRank ? '🛡️ ' : '🏷️ '}${escapeHtml(user.activeTitle)}${(user.titleExpiresAt && !isAdmRank) ? ' • ' + Math.max(1, Math.ceil((user.titleExpiresAt - Date.now()) / 86400000)) + ' gün' : ''}</div>` : ''; })()}
                     ${user.weeklyTitle && user.weeklyFrameExpiresAt && Date.now() < user.weeklyFrameExpiresAt ? `<div class="mt-1 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-[11px] font-black text-amber-300">🌟 ${escapeHtml(user.weeklyTitle)} • ${Math.max(1, Math.ceil((user.weeklyFrameExpiresAt - Date.now()) / 86400000))} gün</div>` : ''}
                     ${activeFrameObj && activeFrameObj.emblem && !(user.weeklyTitle && user.weeklyFrameExpiresAt && Date.now() < user.weeklyFrameExpiresAt) ? `<span class="inline-block mt-1 px-2.5 py-0.5 rounded-full bg-orange-500/15 border border-orange-400/30 text-[11px] font-bold text-orange-300">${escapeHtml(activeFrameObj.emblem)}</span>` : ''}
@@ -5451,8 +5481,12 @@
             <button id="prepareSyncBtn" class="px-3.5 py-2 rounded-xl bg-slate-700 text-xs font-bold">Sözleri Hazırla</button>
             <button id="syncStartStopBtn" class="px-4 py-2 rounded-xl orange-btn text-xs font-bold text-white">▶ Başlat</button>
             <button id="syncSpaceTapBtn" class="px-4 py-2 rounded-xl silver-btn text-xs">⎵ Boşluk Tuşu (İşaretle)</button>
+            <button type="button" onclick="seekUploadAudio(-10)" class="px-2.5 py-2 rounded-xl bg-white/10 text-xs font-bold">-10sn</button>
+            <button type="button" onclick="seekUploadAudio(10)" class="px-2.5 py-2 rounded-xl bg-white/10 text-xs font-bold">+10sn</button>
+            <button type="button" onclick="seekUploadAudioEnd()" class="px-2.5 py-2 rounded-xl bg-amber-500/20 text-amber-300 text-xs font-bold">⏭ Sona Git</button>
             <span id="syncClock" class="font-mono text-xs text-orange-400 ml-auto">0.0 sn</span>
           </div>
+          <input id="uploadSeekRange" type="range" min="0" max="300" value="0" oninput="seekUploadAudioAbs(this.value)" class="w-full accent-orange-500 cursor-pointer"/>
           <div id="syncLinesList" class="space-y-1 max-h-40 overflow-y-auto"></div>
           <div class="grid sm:grid-cols-2 gap-3">
             <input id="uploadTitleInput" value="${escapeHtml(uploadDraft.title || '')}" oninput="uploadDraft.title=this.value" placeholder="Şarkı Adı *" class="bg-kilab-surface border border-kilab-border rounded-xl px-3 py-2 text-xs"/>
@@ -5466,6 +5500,27 @@
           </div>
           <button id="saveUploadedSongBtn" class="w-full py-3 rounded-xl orange-btn text-sm font-bold text-white">Kataloğa Kaydet</button>
         </div>
+        ${(() => {
+          const meUp = getCurrentUser();
+          const mySongs = meUp ? (state.songs || []).filter(s => s.uploadedBy === meUp.id) : [];
+          return `
+            <div class="max-w-3xl mx-auto glass rounded-2xl p-6 space-y-3 mt-5">
+              <h2 class="text-base font-black">🎵 Yüklediğim Şarkılar (${mySongs.length})</h2>
+              ${mySongs.length ? mySongs.map(sg => `
+                <div class="flex flex-wrap items-center justify-between gap-2 bg-kilab-surface p-3 rounded-xl border border-kilab-border text-xs">
+                  <div class="min-w-0">
+                    <div class="font-bold truncate">${escapeHtml(sg.title)} — ${escapeHtml(sg.artist)}</div>
+                    <div class="text-[10px] text-slate-400">${(sg.lyrics || []).length} satır söz • ${escapeHtml(sg.genre || 'Pop')}</div>
+                  </div>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <button onclick="openEditUploadedSongModal('${sg.id}')" class="px-3 py-1.5 rounded-lg bg-orange-500/20 border border-orange-400/40 text-orange-300 font-bold">✏️ Söz & Part Düzenle</button>
+                    <button onclick="deleteUploadedSong('${sg.id}')" class="px-3 py-1.5 rounded-lg bg-rose-600/80 hover:bg-rose-600 text-white font-bold">🗑️ Sil</button>
+                  </div>
+                </div>
+              `).join('') : '<p class="text-xs text-slate-400">Henüz yüklediğin bir altyapı yok.</p>'}
+            </div>
+          `;
+        })()}
       `;
       if (!uploadDraft.syncedLines.length) prepareSyncLines(); else renderSyncLinesList();
       document.getElementById('uploadAudioInput').onchange = (e) => {
@@ -5499,6 +5554,73 @@
     function prepareSyncLines() { uploadDraft.syncedLines = uploadDraft.rawLyrics.split('\n').map(l=>l.trim()).filter(Boolean).map(text=>({ time: null, part: '1', text })); uploadDraft.currentSyncIdx = 0; uploadDraft.elapsed = 0; renderSyncLinesList(); }
     function setSyncLinePart(idx, part) { if (uploadDraft.syncedLines[idx]) { uploadDraft.syncedLines[idx].part = part; renderSyncLinesList(); } }
     function renderSyncLinesList() { const b = document.getElementById('syncLinesList'); if (b) b.innerHTML = uploadDraft.syncedLines.map((l, i) => `<div class="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg text-xs ${i===uploadDraft.currentSyncIdx?'bg-orange-500/20 text-orange-200':'bg-kilab-surface text-slate-400'}"><span class="truncate flex-1">${escapeHtml(l.text)}</span><select onchange="setSyncLinePart(${i}, this.value)" class="bg-kilab-card border border-kilab-border rounded px-1.5 py-0.5 text-[10px]"><option value="1" ${(l.part||'1')==='1'?'selected':''}>🟠 1. Mik</option><option value="2" ${l.part==='2'?'selected':''}>⚪ 2. Mik</option><option value="both" ${l.part==='both'?'selected':''}>🔴 Birlikte</option></select><span class="w-10 text-right font-mono">${l.time!==null?l.time+'s':'—'}</span></div>`).join(''); }
+    function seekUploadAudioAbs(sec) {
+      const t = Math.max(0, Number(sec) || 0);
+      uploadDraft.elapsed = t;
+      const c = document.getElementById('syncClock'); if (c) c.textContent = t.toFixed(1) + ' sn';
+      const rng = document.getElementById('uploadSeekRange'); if (rng) rng.value = Math.floor(t);
+      if (uploadDraft.audioEl && isFinite(uploadDraft.audioEl.duration)) {
+        try { uploadDraft.audioEl.currentTime = Math.min(t, Math.max(0, uploadDraft.audioEl.duration - 0.1)); } catch (e) {}
+      }
+    }
+    function seekUploadAudio(delta) { seekUploadAudioAbs((uploadDraft.elapsed || 0) + delta); }
+    function seekUploadAudioEnd() {
+      const dur = (uploadDraft.audioEl && isFinite(uploadDraft.audioEl.duration)) ? uploadDraft.audioEl.duration : (uploadDraft.duration || 180);
+      seekUploadAudioAbs(Math.max(0, dur - 1));
+    }
+    function deleteUploadedSong(sid) {
+      const me = getCurrentUser(); if (!me) return;
+      const sg = (state.songs || []).find(s => s.id === sid);
+      if (!sg || (sg.uploadedBy !== me.id && !me.isOfficialAdminAccount)) return;
+      state.deletedSongIds = Array.from(new Set([...(state.deletedSongIds || []), sid]));
+      state.songs = (state.songs || []).filter(s => s.id !== sid);
+      saveState(); showToast('Altyapı silindi.', 'info'); renderApp();
+    }
+    function openEditUploadedSongModal(sid) {
+      const sg = (state.songs || []).find(s => s.id === sid); if (!sg) return;
+      const lyr = Array.isArray(sg.lyrics) ? sg.lyrics : [];
+      openModal(`
+        <div class="space-y-3">
+          <div class="flex justify-between items-center"><h3 class="font-black text-base">✏️ Söz & Part Düzenle: ${escapeHtml(sg.title)}</h3><button onclick="closeModal()" class="p-1.5 rounded-full hover:bg-white/10"><i data-lucide="x" class="w-5 h-5"></i></button></div>
+          <div class="grid grid-cols-2 gap-2 text-xs">
+            <input id="editSgTitle" value="${escapeHtml(sg.title)}" class="bg-kilab-surface border border-kilab-border rounded-xl px-3 py-2" placeholder="Şarkı Adı"/>
+            <input id="editSgArtist" value="${escapeHtml(sg.artist)}" class="bg-kilab-surface border border-kilab-border rounded-xl px-3 py-2" placeholder="Sanatçı"/>
+          </div>
+          <div id="editSgLines" class="space-y-1.5 max-h-64 overflow-y-auto">
+            ${lyr.map((l, i) => `
+              <div class="flex items-center gap-1.5 bg-kilab-surface p-2 rounded-xl text-xs">
+                <input data-idx="${i}" data-field="time" type="number" step="0.1" value="${Number(l.time || 0)}" class="w-16 bg-kilab-card border border-kilab-border rounded px-1.5 py-1 font-mono text-[11px]"/>
+                <select data-idx="${i}" data-field="part" class="bg-kilab-card border border-kilab-border rounded px-1.5 py-1 text-[11px]">
+                  <option value="1" ${(l.part||'1')==='1'?'selected':''}>1. Bölüm</option>
+                  <option value="2" ${l.part==='2'?'selected':''}>2. Bölüm</option>
+                  <option value="both" ${l.part==='both'?'selected':''}>Birlikte</option>
+                </select>
+                <input data-idx="${i}" data-field="text" value="${escapeHtml(l.text || '')}" class="flex-1 bg-kilab-card border border-kilab-border rounded px-2 py-1 text-xs"/>
+              </div>
+            `).join('') || '<p class="text-xs text-slate-400">Bu şarkıda henüz söz satırı yok.</p>'}
+          </div>
+          <button onclick="saveEditedUploadedSong('${sg.id}')" class="w-full py-2.5 rounded-xl orange-btn text-xs font-bold text-white">Değişiklikleri Kaydet</button>
+        </div>
+      `);
+      lucide.createIcons();
+    }
+    function saveEditedUploadedSong(sid) {
+      const sg = (state.songs || []).find(s => s.id === sid); if (!sg) return;
+      sg.title = (document.getElementById('editSgTitle').value || sg.title).trim();
+      sg.artist = (document.getElementById('editSgArtist').value || sg.artist).trim();
+      const box = document.getElementById('editSgLines');
+      if (box && Array.isArray(sg.lyrics)) {
+        sg.lyrics.forEach((l, i) => {
+          const tEl = box.querySelector(`[data-idx="${i}"][data-field="time"]`);
+          const pEl = box.querySelector(`[data-idx="${i}"][data-field="part"]`);
+          const xEl = box.querySelector(`[data-idx="${i}"][data-field="text"]`);
+          if (tEl) l.time = Number(tEl.value || 0);
+          if (pEl) l.part = pEl.value || '1';
+          if (xEl) l.text = xEl.value || '';
+        });
+      }
+      saveState(); closeModal(); showToast('Altyapı sözleri ve bölümleri güncellendi!', 'success'); renderApp();
+    }
     function toggleSyncPlayback() {
       const btn = document.getElementById('syncStartStopBtn');
       if (!uploadDraft.isPlaying) {
@@ -5691,6 +5813,8 @@
         if (!hasManualFromKilab) { showToast('Otomatik hoş geldin mesajına yanıt verilemez.', 'error'); return; }
         const isAdminBypass = !!(me.isOfficialAdminAccount || me.activeTitle === 'Admin' || me.activeTitle === 'Lider Admin');
         const mutualOrAccepted = isAdminBypass || isMutualFollow(me, tu) || state.messages.some(m => ((m.from===me.id&&m.to===activeId)||(m.from===activeId&&m.to===me.id)) && m.requestStatus === 'accepted');
+        const alreadyPendingSent = !mutualOrAccepted && state.messages.some(m => m.from === me.id && m.to === activeId && m.requestStatus === 'pending');
+        if (alreadyPendingSent) { showToast('Karşılıklı takip yok: Mesaj isteğin kabul edilmeden yeni mesaj gönderemezsin.', 'error'); return; }
         state.messages.push({ id: 'm'+Date.now()+Math.random().toString(36).slice(2,5), from: me.id, to: activeId, text: t, time: 'Şimdi', createdAt: Date.now(), read: false, status: tu && tu.isOnline ? 'delivered' : 'sent', requestStatus: mutualOrAccepted ? 'accepted' : 'pending', invitePerfId: null });
         if (!mutualOrAccepted) showToast('Karşılıklı takip olmadığı için mesaj isteği olarak gönderildi.', 'info');
         if (inp) inp.value = '';
@@ -5773,7 +5897,8 @@
       container.innerHTML = `<div class="max-w-2xl mx-auto glass rounded-2xl p-5 space-y-2.5"><h1 class="text-xl font-black">Bildirimler</h1>${myNotifs.length ? myNotifs.map(n => {
         const actionLabel = n.perfId ? (n.commentId ? '→ Yoruma Git' : '→ Kayda Git') : (n.targetTab === 'explore' ? '→ Keşfete Git' : (n.targetTab === 'messages' ? '→ Mesajlara Git' : (n.targetTab === 'feedback' ? '→ Destek Kutusu' : ((n.targetTab === 'profile' || n.fromUserId) ? '→ Profile Git' : ''))));
         const timeTxt = n.createdAt ? formatExactTimeTR(n.createdAt) : (n.time || '');
-        return `<div onclick="openNotificationTarget('${n.id}', '${n.perfId || ''}', '${n.commentId || ''}')" class="bg-kilab-surface p-3 rounded-xl text-xs flex justify-between cursor-pointer border border-transparent hover:border-orange-400/40 transition"><span>${n.icon ? n.icon + ' ' : ''}${escapeHtml(n.text)}${actionLabel ? ` <span class="text-orange-400 font-bold ml-1">${actionLabel}</span>` : ''}</span><span class="text-slate-400 shrink-0 ml-2">${escapeHtml(timeTxt)}</span></div>`;
+        const canFollowBack = me && n.fromUserId && /takip/i.test(n.text || '') && (me.followers || []).includes(n.fromUserId) && !(me.following || []).includes(n.fromUserId);
+        return `<div onclick="openNotificationTarget('${n.id}', '${n.perfId || ''}', '${n.commentId || ''}')" class="bg-kilab-surface p-3 rounded-xl text-xs flex justify-between items-center gap-2 cursor-pointer border border-transparent hover:border-orange-400/40 transition"><span class="min-w-0">${n.icon ? n.icon + ' ' : ''}${escapeHtml(n.text)}${actionLabel ? ` <span class="text-orange-400 font-bold ml-1">${actionLabel}</span>` : ''}</span><div class="flex items-center gap-2 shrink-0">${canFollowBack ? `<button type="button" onclick="event.stopPropagation(); toggleFollow('${n.fromUserId}')" class="px-2.5 py-1 rounded-full orange-btn text-white text-[10px] font-bold">Geri Takip Et</button>` : ''}<span class="text-slate-400">${escapeHtml(timeTxt)}</span></div></div>`;
       }).join('') : '<p class="text-xs text-slate-400 py-4 text-center">Henüz bildiriminiz yok.</p>'}</div>`;
     }
 
@@ -5935,7 +6060,7 @@
       const me = getCurrentUser();
       const visibleList = (Array.isArray(playlistIds) && playlistIds.length) ? playlistIds : state.performances.filter(x => !isPerfBlocked(x) && (!x.isPrivate || (me && (x.ownerId === me.id || (x.partners||[]).includes(me.id) || (x.invitedUserIds||[]).includes(me.id))))).map(x => x.id);
       if (!visibleList.includes(p.id)) visibleList.unshift(p.id);
-      const baseVocalOffset = (typeof p.latencyOffsetSec === 'number' ? p.latencyOffsetSec : 0.12) - (typeof p.recStartBackingTime === 'number' ? p.recStartBackingTime : 0) + (typeof p.userSyncOffsetSec === 'number' ? p.userSyncOffsetSec : 0);
+      const baseVocalOffset = -(typeof p.recStartBackingTime === 'number' ? p.recStartBackingTime : 0) + (typeof p.userSyncOffsetSec === 'number' ? p.userSyncOffsetSec : 0);
       activePlayerState = { pid: p.id, songTitle: song.title, artist: song.artist || '', playlist: visibleList, duration: dur, currentTime: 0, isPlaying: true, vocalOffset: baseVocalOffset };
       p.listens = (p.listens || 0) + 1; saveState();
       if (typeof p.musicVolume === 'number') AudioEngine.setMusicVolume(p.musicVolume);
@@ -6280,7 +6405,7 @@
       });
       t.receivedGifts = t.receivedGifts || {};
       t.receivedGifts[gid] = (t.receivedGifts[gid] || 0) + 1;
-      if (rid) { t.liveGifts = (t.liveGifts || 0) + 1; t.liveGiftCounts = t.liveGiftCounts || {}; t.liveGiftCounts[gid] = (t.liveGiftCounts[gid] || 0) + 1; }
+      if (rid) { const lr = state.liveRooms.find(x=>x.id===rid); if (lr) lr.gifts = (lr.gifts || 0) + 1; t.liveGifts = (t.liveGifts || 0) + 1; t.liveGiftCounts = t.liveGiftCounts || {}; t.liveGiftCounts[gid] = (t.liveGiftCounts[gid] || 0) + 1; }
       if (vid) { t.voiceGifts = (t.voiceGifts || 0) + 1; t.voiceGiftCounts = t.voiceGiftCounts || {}; t.voiceGiftCounts[gid] = (t.voiceGiftCounts[gid] || 0) + 1; }
       if (pid) {
         t.perfGifts = (t.perfGifts || 0) + 1; t.perfGiftCounts = t.perfGiftCounts || {}; t.perfGiftCounts[gid] = (t.perfGiftCounts[gid] || 0) + 1;
@@ -6675,6 +6800,10 @@
               <div class="flex items-center gap-1.5"><span>👁️ Profilime Bakanları Gör</span><button type="button" onclick="showToast('Profilinize bakanlar ayarını kapatırsanız siz de profilinize kimin baktığını göremezsiniz.', 'info')" class="w-4 h-4 rounded-full bg-white/15 hover:bg-orange-500/40 text-[10px] font-black flex items-center justify-center" title="Bilgi">?</button></div>
               <input type="checkbox" onchange="togglePrivacySetting('showProfileViews')" ${m.privacy.showProfileViews !== false ? 'checked' : ''} class="accent-orange-500 cursor-pointer"/>
             </div>
+          </div>
+          <div class="bg-kilab-surface p-3.5 rounded-xl border border-rose-500/30 text-xs space-y-2">
+            <div class="font-bold text-rose-300">🚫 Engellenen Hesaplar (${(m.blockedUsers || []).length})</div>
+            ${(m.blockedUsers || []).length ? `<div class="space-y-1.5 max-h-40 overflow-y-auto">${(m.blockedUsers || []).map(bid => { const bu = getUser(bid); return `<div class="flex items-center justify-between gap-2 bg-black/30 px-3 py-2 rounded-xl"><span class="font-bold truncate">${escapeHtml(bu.displayName)} <span class="text-slate-400 font-normal">@${escapeHtml(bu.username)}</span></span><button onclick="unblockUser('${bid}'); openAccountSettingsModal();" class="px-2.5 py-1 rounded-lg bg-emerald-600/80 hover:bg-emerald-600 text-white text-[10px] font-bold shrink-0">Engeli Kaldır</button></div>`; }).join('')}</div>` : '<p class="text-slate-400">Engellediğin kimse yok.</p>'}
           </div>
           <div class="bg-kilab-surface p-3.5 rounded-xl border border-amber-500/30 text-xs space-y-2">
             <div class="font-bold text-amber-300">⏸️ Hesabı Dondur (30 Gün Süreli)</div>

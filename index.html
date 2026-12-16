@@ -1037,16 +1037,38 @@
         this._rtcStatsCache = out;
         return out;
       },
+      lastError: null,
+      async getMicPermissionState() {
+        try {
+          if (navigator.permissions && navigator.permissions.query) {
+            const p = await navigator.permissions.query({ name: 'microphone' });
+            return p.state;
+          }
+        } catch (e) {}
+        return 'unknown';
+      },
       async buildReport() {
         const rtcPeers = await this.collectRtcStats();
+        const permState = await this.getMicPermissionState();
         const rm = (typeof activeLiveRoomId !== 'undefined' && activeLiveRoomId && typeof state !== 'undefined')
           ? (state.liveRooms || []).find(x => x.id === activeLiveRoomId)
           : null;
+        const recStream = AudioEngine.recordDest && AudioEngine.recordDest.stream ? AudioEngine.recordDest.stream : null;
+        const micTracks = AudioEngine.micStream && AudioEngine.micStream.getAudioTracks ? AudioEngine.micStream.getAudioTracks() : [];
         return {
           timestamp: new Date().toISOString(),
           userAgent: navigator.userAgent,
+          permissionState: permState,
           audioContext: AudioContextManager.getStats(),
           device: AudioDeviceManager.getActiveTrackInfo(),
+          micTracks: micTracks.map(t => ({ id: t.id, label: t.label, readyState: t.readyState, enabled: t.enabled, muted: t.muted })),
+          pipeline: {
+            micSourceConnected: !!(AudioEngine.micSource && AudioEngine._micSourceConnected),
+            vocalBusConnected: !!(AudioEngine.vocalBus && AudioEngine._vocalBusConnected),
+            recordDestTrackCount: recStream ? recStream.getAudioTracks().length : 0,
+            mediaRecorderState: (typeof studioState !== 'undefined' && studioState && studioState.recorder) ? studioState.recorder.state : 'none',
+            studioMode: (typeof studioState !== 'undefined' && studioState) ? studioState.mode : null
+          },
           vocalMeters: VocalEngine.getPeakAndRms(),
           clippingCount: VocalEngine.clipCount,
           effects: EffectsEngine.getState(),
@@ -1066,7 +1088,8 @@
             micMuted: WebRTCClient.micMuted,
             peerCount: rtcPeers.length,
             peers: rtcPeers
-          }
+          },
+          lastError: this.lastError
         };
       }
     };
@@ -1121,10 +1144,12 @@
     });
 
     const AudioEngine = {
-      ctx: null, micStream: null, micSource: null, micInputGain: null, micMonitorGain: null, webrtcDest: null,
+      ctx: null, micStream: null, micSource: null, micMonoSumGain: null, micInputGain: null, micMonitorGain: null,
+      vocalBus: null, recordDest: null, mixBus: null, mixVocalGain: null, musicMixGain: null, mixLimiter: null, mixDest: null, webrtcDest: null,
+      _micSourceConnected: false, _vocalBusConnected: false,
       analyser: null, dryGain: null, wetGain: null, delayNode: null, delayFeedback: null,
       convolverNode: null, compressorNode: null, reverbGain: null, eqLowFilter: null, eqHighFilter: null,
-      monitorEnabled: false, noiseSuppressionEnabled: true, wiredHeadphoneMode: false, currentEffect: 'studio', reverbPct: 22, delayPct: 6,
+      monitorEnabled: false, noiseSuppressionEnabled: false, wiredHeadphoneMode: false, currentEffect: 'studio', reverbPct: 22, delayPct: 6,
       micVolume: 1.2, musicVolume: 0.55, roomMasterVolume: 1.0, synthTimer: null, audioEl: null, musicGain: null, musicMediaSrc: null, masterMixLimiter: null,
 
       ensureCtx() {
@@ -1132,7 +1157,10 @@
           const AC = window.AudioContext || window.webkitAudioContext;
           if (!AC) return null;
           try { this.ctx = new AC({ latencyHint: 'balanced' }); }
-          catch (e) { this.ctx = new AC(); }
+          catch (e) {
+            try { this.ctx = new AC(); }
+            catch (e2) { this.ctx = null; }
+          }
         }
         if (this.ctx.state === 'suspended') { this.ctx.resume().catch(() => {}); }
         return this.ctx;
@@ -1160,11 +1188,213 @@
       async ensureMicPipeline(forWebRTC = false) {
         return AudioDeviceManager.acquireMicWithLock(forWebRTC);
       },
-      async _ensureMicPipelineInternal(forWebRTC = false) {
+      _destHasLiveTrack(dest) {
+        return !!(dest && dest.stream && dest.stream.getAudioTracks && dest.stream.getAudioTracks().some(t => t.readyState === 'live'));
+      },
+      _setStereoNode(node) {
+        if (!node) return;
+        try {
+          node.channelCount = 2;
+          node.channelCountMode = 'explicit';
+          node.channelInterpretation = 'speakers';
+        } catch (e) {}
+      },
+      ensureBuses() {
         const ctx = this.ensureCtx();
         if (!ctx) return null;
-        if (ctx.state === 'suspended') { try { await ctx.resume(); } catch (e) {} }
-        if (!this.micStream) {
+        if (!this.vocalBus || this.vocalBus.context !== ctx) {
+          this.vocalBus = ctx.createGain();
+          this.vocalBus.gain.value = 1.0;
+          this._setStereoNode(this.vocalBus);
+          this._vocalBusConnected = false;
+        }
+        if (!this.recordDest || this.recordDest.context !== ctx || !this._destHasLiveTrack(this.recordDest)) {
+          this.recordDest = ctx.createMediaStreamDestination();
+          this._setStereoNode(this.recordDest);
+          this._vocalBusConnected = false;
+        }
+        if (!this.mixBus || this.mixBus.context !== ctx) {
+          this.mixBus = ctx.createGain();
+          this.mixBus.gain.value = 1.0;
+          this._setStereoNode(this.mixBus);
+          this._vocalBusConnected = false;
+        }
+        if (!this.mixVocalGain || this.mixVocalGain.context !== ctx) {
+          this.mixVocalGain = ctx.createGain();
+          this.mixVocalGain.gain.value = 0.85;
+          this._setStereoNode(this.mixVocalGain);
+          this._vocalBusConnected = false;
+        }
+        if (!this.musicMixGain || this.musicMixGain.context !== ctx) {
+          this.musicMixGain = ctx.createGain();
+          this.musicMixGain.gain.value = this.musicVolume * 0.55;
+          this._vocalBusConnected = false;
+        }
+        if (!this.mixLimiter || this.mixLimiter.context !== ctx) {
+          this.mixLimiter = ctx.createDynamicsCompressor();
+          this.mixLimiter.threshold.value = -0.5;
+          this.mixLimiter.knee.value = 0;
+          this.mixLimiter.ratio.value = 10;
+          this.mixLimiter.attack.value = 0.002;
+          this.mixLimiter.release.value = 0.2;
+          this._setStereoNode(this.mixLimiter);
+          this._vocalBusConnected = false;
+        }
+        if (!this.mixDest || this.mixDest.context !== ctx || !this._destHasLiveTrack(this.mixDest)) {
+          this.mixDest = ctx.createMediaStreamDestination();
+          this._setStereoNode(this.mixDest);
+          this._vocalBusConnected = false;
+        }
+        if (!this.webrtcDest || this.webrtcDest.context !== ctx || !this._destHasLiveTrack(this.webrtcDest)) {
+          this.webrtcDest = ctx.createMediaStreamDestination();
+          this._setStereoNode(this.webrtcDest);
+          this._vocalBusConnected = false;
+        }
+        if (!this.masterMixLimiter || this.masterMixLimiter.context !== ctx) {
+          this.masterMixLimiter = ctx.createDynamicsCompressor();
+          this.masterMixLimiter.threshold.value = -1.0;
+          this.masterMixLimiter.knee.value = 3;
+          this.masterMixLimiter.ratio.value = 6;
+          this.masterMixLimiter.attack.value = 0.002;
+          this.masterMixLimiter.release.value = 0.15;
+          this._setStereoNode(this.masterMixLimiter);
+          this._vocalBusConnected = false;
+        }
+        return {
+          vocalBus: this.vocalBus, recordDest: this.recordDest,
+          mixBus: this.mixBus, mixDest: this.mixDest,
+          webrtcDest: this.webrtcDest, masterMixLimiter: this.masterMixLimiter
+        };
+      },
+      hasLiveMicTrack() {
+        return !!(this.micStream && this.micStream.getAudioTracks && this.micStream.getAudioTracks().some(t => t.readyState === 'live'));
+      },
+      ensureMixRouting() {
+        const ctx = this.ensureCtx();
+        if (!ctx) return;
+        this.ensureBuses();
+        try {
+          if (this.vocalBus && this.recordDest) {
+            try { this.vocalBus.disconnect(this.recordDest); } catch (e) {}
+            this.vocalBus.connect(this.recordDest);
+          }
+          if (this.vocalBus && this.mixVocalGain) {
+            try { this.vocalBus.disconnect(this.mixVocalGain); } catch (e) {}
+            this.vocalBus.connect(this.mixVocalGain);
+          }
+          if (this.mixVocalGain && this.mixBus) {
+            try { this.mixVocalGain.disconnect(this.mixBus); } catch (e) {}
+            this.mixVocalGain.connect(this.mixBus);
+          }
+          if (this.musicMediaSrc && this.musicMixGain && (!activeLiveRoomId)) {
+            try { this.musicMediaSrc.disconnect(this.musicMixGain); } catch (e) {}
+            this.musicMixGain.gain.setTargetAtTime(this.musicVolume * 0.55, ctx.currentTime, 0.02);
+            this.musicMediaSrc.connect(this.musicMixGain);
+          }
+          if (this.musicMixGain && this.mixBus) {
+            try { this.musicMixGain.disconnect(this.mixBus); } catch (e) {}
+            this.musicMixGain.connect(this.mixBus);
+          }
+          if (this.mixBus && this.mixLimiter && this.mixDest) {
+            try { this.mixBus.disconnect(this.mixLimiter); } catch (e) {}
+            try { this.mixLimiter.disconnect(this.mixDest); } catch (e) {}
+            this.mixBus.connect(this.mixLimiter);
+            this.mixLimiter.connect(this.mixDest);
+          }
+        } catch (re) {}
+      },
+      _wireMicGraph(ctx) {
+        ['micSource','micMonoSumGain','highPassFilter','micInputGain','eqLowFilter','eqPresenceFilter','eqHighFilter','compressorNode','analyser','convolverNode','reverbFilter','reverbGain','dryGain','wetGain','delayNode','delayFeedback','micMonitorGain','vocalBus','mixVocalGain','mixBus','mixLimiter','masterMixLimiter'].forEach(k => {
+          if (this[k]) { try { this[k].disconnect(); } catch (de) {} }
+        });
+        this.ensureBuses();
+        this.micSource = ctx.createMediaStreamSource(this.micStream);
+        const _micTr = this.micStream.getAudioTracks ? this.micStream.getAudioTracks()[0] : null;
+        const _micCh = (_micTr && _micTr.getSettings && _micTr.getSettings().channelCount) ? _micTr.getSettings().channelCount : 1;
+        this.micMonoSumGain = ctx.createGain();
+        this.micMonoSumGain.gain.value = (_micCh >= 2) ? 1.2 : 1.0;
+        try {
+          this.micMonoSumGain.channelCount = 1;
+          this.micMonoSumGain.channelCountMode = 'explicit';
+          this.micMonoSumGain.channelInterpretation = 'speakers';
+        } catch (e) {}
+        this.highPassFilter = ctx.createBiquadFilter(); this.highPassFilter.type = 'highpass'; this.highPassFilter.frequency.value = this.noiseSuppressionEnabled ? 75 : 25;
+        this.micInputGain = ctx.createGain(); this.micInputGain.gain.value = Math.max(0.1, this.micVolume * 1.15);
+        this.analyser = ctx.createAnalyser(); this.analyser.fftSize = 512;
+        this.eqLowFilter = ctx.createBiquadFilter(); this.eqLowFilter.type = 'lowshelf'; this.eqLowFilter.frequency.value = 220;
+        this.eqPresenceFilter = ctx.createBiquadFilter(); this.eqPresenceFilter.type = 'peaking'; this.eqPresenceFilter.frequency.value = 2800; this.eqPresenceFilter.Q.value = 1.0; this.eqPresenceFilter.gain.value = 0.5;
+        this.eqHighFilter = ctx.createBiquadFilter(); this.eqHighFilter.type = 'highshelf'; this.eqHighFilter.frequency.value = 3800;
+        this.compressorNode = ctx.createDynamicsCompressor(); this.compressorNode.threshold.value = -16; this.compressorNode.knee.value = 18; this.compressorNode.ratio.value = 2.2; this.compressorNode.attack.value = 0.010; this.compressorNode.release.value = 0.18;
+        this.convolverNode = ctx.createConvolver(); this.convolverNode.buffer = this.buildImpulse(ctx);
+        this.reverbFilter = ctx.createBiquadFilter(); this.reverbFilter.type = 'lowpass'; this.reverbFilter.frequency.value = 4200;
+        this.reverbGain = ctx.createGain();
+        this.dryGain = ctx.createGain();
+        this.wetGain = ctx.createGain();
+        this.delayNode = ctx.createDelay(1.0);
+        this.delayFeedback = ctx.createGain();
+        this.micMonitorGain = ctx.createGain(); this.micMonitorGain.gain.value = this.monitorEnabled ? Math.min(1.5, this.micVolume) : 0;
+        this._setStereoNode(this.micMonitorGain);
+        this._setStereoNode(this.dryGain);
+        this._setStereoNode(this.reverbGain);
+        this._setStereoNode(this.wetGain);
+
+        this.micSource.connect(this.micMonoSumGain);
+        this.micMonoSumGain.connect(this.highPassFilter);
+        this.highPassFilter.connect(this.micInputGain);
+        this.micInputGain.connect(this.eqLowFilter);
+        this.eqLowFilter.connect(this.eqPresenceFilter);
+        this.eqPresenceFilter.connect(this.eqHighFilter);
+        this.eqHighFilter.connect(this.compressorNode);
+        this.compressorNode.connect(this.analyser);
+        this.analyser.connect(this.dryGain);
+        this.dryGain.connect(this.micMonitorGain);
+        this.dryGain.connect(this.vocalBus);
+        this.analyser.connect(this.convolverNode);
+        this.convolverNode.connect(this.reverbFilter);
+        this.reverbFilter.connect(this.reverbGain);
+        this.reverbGain.connect(this.micMonitorGain);
+        this.reverbGain.connect(this.vocalBus);
+        this.analyser.connect(this.delayNode);
+        this.delayNode.connect(this.delayFeedback);
+        this.delayFeedback.connect(this.delayNode);
+        this.delayNode.connect(this.wetGain);
+        this.wetGain.connect(this.micMonitorGain);
+        this.wetGain.connect(this.vocalBus);
+
+        // 1) Isolated vocal-only recording destination
+        this.vocalBus.connect(this.recordDest);
+        // 2) Combined vocal + backing-track mix destination
+        this.vocalBus.connect(this.mixVocalGain);
+        this.mixVocalGain.connect(this.mixBus);
+        if (this.musicMediaSrc && this.musicMixGain && (!activeLiveRoomId)) {
+          try { this.musicMediaSrc.connect(this.musicMixGain); } catch (e) {}
+        }
+        this.musicMixGain.connect(this.mixBus);
+        this.mixBus.connect(this.mixLimiter);
+        this.mixLimiter.connect(this.mixDest);
+        // 3) Live broadcast WebRTC destination
+        this.vocalBus.connect(this.masterMixLimiter);
+        this.masterMixLimiter.connect(this.webrtcDest);
+        this.micMonitorGain.connect(ctx.destination);
+
+        this._micSourceConnected = true;
+        this._vocalBusConnected = true;
+        this.applyEffect(this.currentEffect || 'studio');
+      },
+      async _ensureMicPipelineInternal(forWebRTC = false) {
+        const ctx = this.ensureCtx();
+        if (!ctx) throw new Error('Tarayıcı Web Audio API desteklemiyor.');
+        if (ctx.state === 'suspended') {
+          try { await ctx.resume(); } catch (e) { console.warn('AudioContext.resume uyarısı:', e); }
+        }
+        this.ensureBuses();
+        if (this.micStream && !this.hasLiveMicTrack()) {
+          this.micStream.getTracks().forEach(t => { try { t.stop(); } catch (se) {} });
+          this.micStream = null;
+          this._micSourceConnected = false;
+        }
+        const needNewStream = !this.micStream;
+        if (needNewStream) {
           let preferredMicId = this.selectedMicId || undefined;
           let preferredOutId = this.selectedOutId || undefined;
           if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
@@ -1182,19 +1412,38 @@
               if (preferredOutId) this.applyOutputDevice(preferredOutId);
             } catch (e) {}
           }
-          const ns = this.noiseSuppressionEnabled !== false;
+          const ns = forWebRTC ? (this.noiseSuppressionEnabled !== false) : !!this.noiseSuppressionEnabled;
           const useEc = forWebRTC && !this.wiredHeadphoneMode;
           const useAgc = forWebRTC && !this.wiredHeadphoneMode && ns;
-          const audioConstraints = { echoCancellation: useEc, noiseSuppression: ns, autoGainControl: useAgc, channelCount: 1 };
+          const audioConstraints = { echoCancellation: useEc, noiseSuppression: ns, autoGainControl: useAgc, channelCount: 1, sampleRate: { ideal: 48000 }, sampleSize: { ideal: 16 } };
           if (preferredMicId) audioConstraints.deviceId = { ideal: preferredMicId };
+          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            throw new Error('Tarayıcı mikrofon erişimini (getUserMedia) desteklemiyor.');
+          }
           try {
             this.micStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
           } catch (e) {
+            console.warn('Birincil mikrofon kısıtları başarısız, yedek deneniyor:', e && e.name, e && e.message);
+            if (e && (e.name === 'NotAllowedError' || e.name === 'PermissionDeniedError')) {
+              AudioDiagnostics.lastError = { name: e.name, message: e.message, at: Date.now() };
+              throw e;
+            }
             try {
               this.micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: useEc, noiseSuppression: ns, autoGainControl: useAgc } });
             } catch (e2) {
-              this.micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+              try {
+                this.micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+              } catch (e3) {
+                AudioDiagnostics.lastError = { name: e3 && e3.name, message: e3 && e3.message, at: Date.now() };
+                console.error('Mikrofon başlatılamadı:', e3);
+                throw e3;
+              }
             }
+          }
+          if (!this.hasLiveMicTrack()) {
+            const deadErr = new Error('Mikrofon akışı aktif (live) değil.');
+            AudioDiagnostics.lastError = { name: 'DeadTrackError', message: deadErr.message, at: Date.now() };
+            throw deadErr;
           }
           // Post-permission check: protect Bluetooth A2DP stereo quality & detect wired headsets accurately
           if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices && this.micStream) {
@@ -1225,57 +1474,27 @@
               }
             } catch (pe) {}
           }
-          ['micSource','highPassFilter','micInputGain','eqLowFilter','eqPresenceFilter','eqHighFilter','compressorNode','analyser','convolverNode','reverbFilter','reverbGain','dryGain','wetGain','delayNode','delayFeedback','micMonitorGain','masterMixLimiter'].forEach(k => {
-            if (this[k]) { try { this[k].disconnect(); } catch (de) {} }
-          });
-          this.micSource = ctx.createMediaStreamSource(this.micStream);
-          this.highPassFilter = ctx.createBiquadFilter(); this.highPassFilter.type = 'highpass'; this.highPassFilter.frequency.value = (this.noiseSuppressionEnabled !== false) ? 105 : 25;
-          this.micInputGain = ctx.createGain(); this.micInputGain.gain.value = Math.max(0, this.micVolume * 1.65);
-          this.analyser = ctx.createAnalyser(); this.analyser.fftSize = 256;
-          this.eqLowFilter = ctx.createBiquadFilter(); this.eqLowFilter.type = 'lowshelf'; this.eqLowFilter.frequency.value = 220;
-          this.eqPresenceFilter = ctx.createBiquadFilter(); this.eqPresenceFilter.type = 'peaking'; this.eqPresenceFilter.frequency.value = 2800; this.eqPresenceFilter.Q.value = 1.0; this.eqPresenceFilter.gain.value = 1.0;
-          this.eqHighFilter = ctx.createBiquadFilter(); this.eqHighFilter.type = 'highshelf'; this.eqHighFilter.frequency.value = 3800;
-          this.compressorNode = ctx.createDynamicsCompressor(); this.compressorNode.threshold.value = -20; this.compressorNode.knee.value = 12; this.compressorNode.ratio.value = 3.2; this.compressorNode.attack.value = 0.004; this.compressorNode.release.value = 0.14;
-          this.convolverNode = ctx.createConvolver(); this.convolverNode.buffer = this.buildImpulse(ctx);
-          this.reverbFilter = ctx.createBiquadFilter(); this.reverbFilter.type = 'lowpass'; this.reverbFilter.frequency.value = 4200;
-          this.reverbGain = ctx.createGain();
-          this.dryGain = ctx.createGain();
-          this.wetGain = ctx.createGain();
-          this.delayNode = ctx.createDelay(1.0);
-          this.delayFeedback = ctx.createGain();
-          this.micMonitorGain = ctx.createGain(); this.micMonitorGain.gain.value = this.monitorEnabled ? Math.min(1.5, this.micVolume) : 0;
-          this.masterMixLimiter = ctx.createDynamicsCompressor(); this.masterMixLimiter.threshold.value = -2; this.masterMixLimiter.knee.value = 6; this.masterMixLimiter.ratio.value = 4; this.masterMixLimiter.attack.value = 0.005; this.masterMixLimiter.release.value = 0.15;
-          if (!this.webrtcDest) this.webrtcDest = ctx.createMediaStreamDestination();
-
-          this.micSource.connect(this.highPassFilter);
-          this.highPassFilter.connect(this.micInputGain);
-          this.micInputGain.connect(this.eqLowFilter);
-          this.eqLowFilter.connect(this.eqPresenceFilter);
-          this.eqPresenceFilter.connect(this.eqHighFilter);
-          this.eqHighFilter.connect(this.compressorNode);
-          this.compressorNode.connect(this.analyser);
-          this.analyser.connect(this.dryGain);
-          this.dryGain.connect(this.micMonitorGain);
-          this.dryGain.connect(this.masterMixLimiter);
-          this.analyser.connect(this.convolverNode);
-          this.convolverNode.connect(this.reverbFilter);
-          this.reverbFilter.connect(this.reverbGain);
-          this.reverbGain.connect(this.micMonitorGain);
-          this.reverbGain.connect(this.masterMixLimiter);
-          this.analyser.connect(this.delayNode);
-          this.delayNode.connect(this.delayFeedback);
-          this.delayFeedback.connect(this.delayNode);
-          this.delayNode.connect(this.wetGain);
-          this.wetGain.connect(this.micMonitorGain);
-          this.wetGain.connect(this.masterMixLimiter);
-          this.masterMixLimiter.connect(this.webrtcDest);
-          this.micMonitorGain.connect(ctx.destination);
-          if (this.musicWebrtcGain && this.musicMediaSrc) {
+          this._wireMicGraph(ctx);
+          if (this.musicWebrtcGain && this.musicMediaSrc && typeof activeLiveRoomId !== 'undefined' && activeLiveRoomId) {
             try { this.musicWebrtcGain.disconnect(); this.musicWebrtcGain.connect(this.masterMixLimiter); } catch (me) {}
           }
-          this.applyEffect(this.currentEffect || 'studio');
+        } else {
+          this.micStream.getAudioTracks().forEach(t => { t.enabled = true; });
+          const needRewire = !this.micSource || !this._micSourceConnected || !this._vocalBusConnected || this.micSource.context !== ctx || !this.analyser || this.analyser.context !== ctx;
+          if (needRewire) {
+            this._wireMicGraph(ctx);
+          } else {
+            if (this.micInputGain) this.micInputGain.gain.setTargetAtTime(Math.max(0.1, this.micVolume * 1.15), ctx.currentTime, 0.01);
+            if (this.vocalBus) this.vocalBus.gain.setTargetAtTime(1.0, ctx.currentTime, 0.01);
+            if (this.mixVocalGain) this.mixVocalGain.gain.setTargetAtTime(0.85, ctx.currentTime, 0.01);
+          }
+          if (!forWebRTC && (!activeLiveRoomId) && this.musicWebrtcGain) {
+            try { this.musicWebrtcGain.disconnect(); } catch (me) {}
+          }
         }
-        return this.webrtcDest ? this.webrtcDest.stream : this.micStream;
+        return forWebRTC
+          ? (this.webrtcDest ? this.webrtcDest.stream : this.micStream)
+          : (this.recordDest ? this.recordDest.stream : this.micStream);
       },
 
       selectedMicId: '',
@@ -1295,7 +1514,7 @@
       async toggleNoiseSuppression() {
         this.noiseSuppressionEnabled = !this.noiseSuppressionEnabled;
         if (this.highPassFilter && this.ctx) {
-          this.highPassFilter.frequency.setTargetAtTime(this.noiseSuppressionEnabled ? 115 : 25, this.ctx.currentTime, 0.03);
+          this.highPassFilter.frequency.setTargetAtTime(this.noiseSuppressionEnabled ? 75 : 25, this.ctx.currentTime, 0.03);
         }
         if (this.micStream) {
           const useEc = (!!activeLiveRoomId || !!activeVoiceRoomId) && !this.wiredHeadphoneMode;
@@ -1318,7 +1537,7 @@
       },
       setMicVolume(v) {
         this.micVolume = Math.max(0, Math.min(2.0, Number(v)));
-        if (this.ctx && this.micInputGain) this.micInputGain.gain.setTargetAtTime(this.micVolume * 1.65, this.ctx.currentTime, 0.02);
+        if (this.ctx && this.micInputGain) this.micInputGain.gain.setTargetAtTime(this.micVolume * 1.15, this.ctx.currentTime, 0.02);
         if (this.ctx && this.micMonitorGain && this.monitorEnabled) this.micMonitorGain.gain.setTargetAtTime(Math.min(1.5, this.micVolume), this.ctx.currentTime, 0.02);
       },
 
@@ -1329,6 +1548,7 @@
           try { this.audioEl.volume = this.audioEl._kilabGainWired ? 1.0 : Math.max(0, Math.min(1, scaled)); } catch (e) {}
         }
         if (this.ctx && this.musicGain) this.musicGain.gain.setTargetAtTime(scaled, this.ctx.currentTime, 0.02);
+        if (this.ctx && this.musicMixGain) this.musicMixGain.gain.setTargetAtTime(this.musicVolume * 0.55, this.ctx.currentTime, 0.02);
         if (this.ctx && this.musicWebrtcGain) this.musicWebrtcGain.gain.setTargetAtTime(scaled, this.ctx.currentTime, 0.02);
       },
 
@@ -1386,10 +1606,27 @@
         this.delayFeedback.gain.setTargetAtTime(Math.min(0.6, d * 0.55), t, 0.04);
       },
 
+      resolveBackingUrl(song) {
+        if (!song) return null;
+        const direct = song.audioUrl || song.backingUrl || song.fileUrl || song.url || song.src || (song.id ? runtimeAudioUrls[song.id] : null);
+        if (direct && direct !== 'DEMO') return direct;
+        if (song.id && typeof state !== 'undefined' && Array.isArray(state.songs)) {
+          const found = state.songs.find(s => String(s.id) === String(song.id));
+          if (found) {
+            const alt = found.audioUrl || found.backingUrl || found.fileUrl || found.url || found.src || runtimeAudioUrls[found.id];
+            if (alt && alt !== 'DEMO') return alt;
+          }
+        }
+        if (typeof studioState !== 'undefined' && studioState && studioState.targetPerf) {
+          const tpUrl = studioState.targetPerf.backingUrl || studioState.targetPerf.audioUrl;
+          if (tpUrl && tpUrl !== 'DEMO') return tpUrl;
+        }
+        return null;
+      },
       startBackingTrack(song, startSec = 0) {
         this.stopBackingTrack();
         const ctx = this.ensureCtx(); if (!ctx) return;
-        const url = (song && song.audioUrl) || (song && runtimeAudioUrls[song.id]);
+        const url = this.resolveBackingUrl(song);
         if (url) {
           let el = document.getElementById('kilabBackingAudio');
           if (!el) {
@@ -1405,6 +1642,7 @@
           else el.removeAttribute('crossorigin');
           el.muted = false;
           const scaledMusic = this.musicVolume * 0.65;
+          this.ensureBuses();
           if (!el._kilabGainWired) {
             try {
               this.musicGain = ctx.createGain();
@@ -1418,6 +1656,7 @@
           } else if (this.musicGain) {
             this.musicGain.gain.setTargetAtTime(scaledMusic, ctx.currentTime, 0.02);
           }
+          this.ensureMixRouting();
           el.volume = el._kilabGainWired ? 1.0 : Math.max(0, Math.min(1, scaledMusic));
           el.onended = () => {
             if (typeof catalogPreviewSongId !== 'undefined' && catalogPreviewSongId) {
@@ -1468,7 +1707,7 @@
             el.src = url;
             el.onloadedmetadata = seekAndPlay;
             el.load();
-            el.play().then(() => attachToWebRTC()).catch(() => {});
+            if (el.readyState >= 1) seekAndPlay();
           } else {
             seekAndPlay();
           }
@@ -1489,9 +1728,10 @@
         this.audioEl = null;
       },
       getMicLevel() {
-        if (!this.analyser || !this.micStream) return 0;
-        const d = new Uint8Array(this.analyser.frequencyBinCount); this.analyser.getByteFrequencyData(d);
-        let s = 0; for (let i = 0; i < d.length; i++) s += d[i]; return Math.min(100, Math.round((s / d.length) * 1.4));
+        if (!this.analyser || !this.hasLiveMicTrack()) return 0;
+        const m = VocalEngine.getPeakAndRms();
+        const scaled = Math.max(m.rms * 360, m.peak * 130);
+        return Math.min(100, Math.max(0, Math.round(scaled)));
       }
     };
 
@@ -1502,9 +1742,48 @@
     const WebRTCClient = {
       ws: null,
       peers: {},
+      remoteAudioNodes: {},
       localStream: null,
       roomId: null,
       micMuted: false,
+      _attachRemoteStereoCentering(remoteId, remoteStream, aud) {
+        if (!remoteStream || !aud) return;
+        const ctx = AudioEngine.ensureCtx();
+        if (!ctx || ctx.state !== 'running') {
+          try { aud.muted = false; } catch (e) {}
+          return;
+        }
+        if (this.remoteAudioNodes[remoteId]) {
+          try {
+            if (this.remoteAudioNodes[remoteId].stream === remoteStream) {
+              aud.muted = true;
+              return;
+            }
+            this.remoteAudioNodes[remoteId].src.disconnect();
+            this.remoteAudioNodes[remoteId].center.disconnect();
+            this.remoteAudioNodes[remoteId].out.disconnect();
+          } catch (e) {}
+          delete this.remoteAudioNodes[remoteId];
+        }
+        try {
+          const src = ctx.createMediaStreamSource(remoteStream);
+          const center = ctx.createGain();
+          center.gain.value = 1.0;
+          center.channelCount = 1;
+          center.channelCountMode = 'explicit';
+          center.channelInterpretation = 'speakers';
+          const out = ctx.createGain();
+          out.gain.value = Math.max(0, Math.min(1.5, AudioEngine.roomMasterVolume || 1.0));
+          AudioEngine._setStereoNode(out);
+          src.connect(center);
+          center.connect(out);
+          out.connect(ctx.destination);
+          aud.muted = true;
+          this.remoteAudioNodes[remoteId] = { stream: remoteStream, src, center, out, aud };
+        } catch (e) {
+          try { aud.muted = false; } catch (me) {}
+        }
+      },
       tuneOpusSdp(sdp) {
         if (!sdp) return sdp;
         const m = sdp.match(/a=rtpmap:(\d+) opus\/48000\/2/i);
@@ -1513,14 +1792,18 @@
         const fmtpRe = new RegExp(`a=fmtp:${pt} ([^\r\n]+)`, 'i');
         if (fmtpRe.test(sdp)) {
           return sdp.replace(fmtpRe, (_, params) => {
-            const cleaned = params.replace(/;?(stereo|sprop-stereo|maxaveragebitrate|maxplaybackrate|useinbandfec)=[^;\r\n]*/gi, '').replace(/^;|;$/g, '');
-            return `a=fmtp:${pt} ${cleaned ? cleaned + ';' : ''}minptime=10;useinbandfec=1;stereo=1;sprop-stereo=1;maxaveragebitrate=128000;maxplaybackrate=48000`;
+            const cleaned = params.replace(/;?(minptime|ptime|stereo|sprop-stereo|maxaveragebitrate|maxplaybackrate|useinbandfec)=[^;\r\n]*/gi, '').replace(/^;|;$/g, '');
+            return `a=fmtp:${pt} ${cleaned ? cleaned + ';' : ''}minptime=10;ptime=10;useinbandfec=1;stereo=1;sprop-stereo=1;maxaveragebitrate=128000;maxplaybackrate=48000`;
           });
         }
-        return sdp.replace(m[0], `${m[0]}\r\na=fmtp:${pt} minptime=10;useinbandfec=1;stereo=1;sprop-stereo=1;maxaveragebitrate=128000;maxplaybackrate=48000`);
+        return sdp.replace(m[0], `${m[0]}\r\na=fmtp:${pt} minptime=10;ptime=10;useinbandfec=1;stereo=1;sprop-stereo=1;maxaveragebitrate=128000;maxplaybackrate=48000`);
       },
       setRoomMasterVolume(v) {
         AudioEngine.roomMasterVolume = Math.max(0, Math.min(1.5, Number(v)));
+        const ctx = AudioEngine.ctx;
+        Object.values(this.remoteAudioNodes || {}).forEach(n => {
+          try { if (n && n.out && ctx) n.out.gain.setTargetAtTime(AudioEngine.roomMasterVolume, ctx.currentTime, 0.02); } catch (e) {}
+        });
         document.querySelectorAll('audio[id^="rtc_audio_"]').forEach(a => {
           try { a.volume = Math.max(0, Math.min(1, AudioEngine.roomMasterVolume)); } catch (e) {}
         });
@@ -1579,7 +1862,10 @@
       },
       disableMic() {
         if (this.localStream) {
-          this.localStream.getTracks().forEach(t => { try { t.stop(); } catch (e) {} });
+          const isEngineDest = AudioEngine.webrtcDest && this.localStream === AudioEngine.webrtcDest.stream;
+          if (!isEngineDest) {
+            this.localStream.getTracks().forEach(t => { try { t.stop(); } catch (e) {} });
+          }
           this.localStream = null;
         }
         AudioEngine.stopMicStream();
@@ -1595,7 +1881,7 @@
         this.localStream.getAudioTracks().forEach(t => { t.enabled = !this.micMuted; });
         if (AudioEngine.micInputGain && AudioEngine.ctx) {
           try {
-            AudioEngine.micInputGain.gain.setTargetAtTime(this.micMuted ? 0 : Math.max(0.1, AudioEngine.micVolume * 1.45), AudioEngine.ctx.currentTime, 0.02);
+            AudioEngine.micInputGain.gain.setTargetAtTime(this.micMuted ? 0 : Math.max(0.1, AudioEngine.micVolume * 1.15), AudioEngine.ctx.currentTime, 0.02);
           } catch (e) {}
         }
         showToast(this.micMuted ? 'Mikrofonun kapatıldı.' : 'Mikrofonun açıldı!', 'info');
@@ -1681,7 +1967,7 @@
           { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
           { urls: 'turns:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' }
         ];
-        const pc = new RTCPeerConnection({ iceServers: iceList });
+        const pc = new RTCPeerConnection({ iceServers: iceList, bundlePolicy: 'max-bundle', rtcpMuxPolicy: 'require' });
         if (this.localStream) {
           this.localStream.getTracks().forEach(t => pc.addTrack(t, this.localStream));
         } else if (pc.addTransceiver) {
@@ -1693,6 +1979,12 @@
           }
         };
         pc.ontrack = (e) => {
+          try {
+            if (e.receiver) {
+              if ('playoutDelayHint' in e.receiver) e.receiver.playoutDelayHint = 0.02;
+              if ('jitterBufferTarget' in e.receiver) e.receiver.jitterBufferTarget = 20;
+            }
+          } catch (je) {}
           let aud = document.getElementById('rtc_audio_' + remoteId);
           if (!aud) {
             aud = document.createElement('audio');
@@ -1710,7 +2002,9 @@
           if (AudioEngine.selectedOutId && typeof aud.setSinkId === 'function') {
             aud.setSinkId(AudioEngine.selectedOutId).catch(() => {});
           }
-          aud.play().catch(() => {
+          aud.play().then(() => {
+            this._attachRemoteStereoCentering(remoteId, aud.srcObject, aud);
+          }).catch(() => {
             if (!window.__kilabAudioBlockedNotified) {
               window.__kilabAudioBlockedNotified = true;
               showToast('🔊 Sesi duymak için ekrana dokun veya "Sesi Aç" butonuna bas!', 'info');
@@ -1728,9 +2022,12 @@
           else { try { ba.muted = true; ba.play().then(() => { ba.pause(); ba.muted = false; }).catch(() => { ba.muted = false; }); } catch (e) {} }
         }
         document.querySelectorAll('audio[id^="rtc_audio_"]').forEach(a => {
-          a.muted = false; a.volume = 1.0;
+          const rid = a.id.replace('rtc_audio_', '');
+          a.muted = false; a.volume = Math.max(0, Math.min(1, AudioEngine.roomMasterVolume || 1.0));
           if (AudioEngine.selectedOutId && typeof a.setSinkId === 'function') a.setSinkId(AudioEngine.selectedOutId).catch(() => {});
-          a.play().catch(() => {});
+          a.play().then(() => {
+            if (a.srcObject) this._attachRemoteStereoCentering(rid, a.srcObject, a);
+          }).catch(() => {});
         });
       },
       sendSyncPlayback(songId, playing, currentTime = 0, musicHostId = null) {
@@ -1740,6 +2037,15 @@
       },
       leaveRoom() {
         SynchronizationEngine.stopPeriodicSync();
+        Object.keys(this.remoteAudioNodes || {}).forEach(id => {
+          const n = this.remoteAudioNodes[id];
+          if (n) {
+            try { n.src.disconnect(); } catch (e) {}
+            try { n.center.disconnect(); } catch (e) {}
+            try { n.out.disconnect(); } catch (e) {}
+          }
+        });
+        this.remoteAudioNodes = {};
         Object.keys(this.peers).forEach(id => {
           try { this.peers[id].close(); } catch (e) {}
           const el = document.getElementById('rtc_audio_' + id);
@@ -1757,7 +2063,7 @@
     // =========================================================================
     function getCurrentUser() { return state.users.find(u => u.id === state.currentUserId) || null; }
     function getUser(id) { return state.users.find(u => u.id === id) || { id: 'unknown', displayName: 'Bilinmeyen', username: 'anonim', initials: '??', avatarBg: 'from-slate-700 to-slate-900', verified: 'none', activeFrame: 'none', earnedFrames: [], followers: [], following: [], blockedUsers: [], coins: 0, giftsReceived: 0 }; }
-    function getSong(id) { return state.songs.find(s => s.id === id) || state.songs[0] || { id: 'none', title: 'Altyapı', artist: 'KILAB', duration: 30, bpm: 100, baseFreq: 261.63, lyrics: [] }; }
+    function getSong(id) { return state.songs.find(s => String(s.id) === String(id)) || state.songs[0] || { id: 'none', title: 'Altyapı', artist: 'KILAB', duration: 30, bpm: 100, baseFreq: 261.63, lyrics: [] }; }
     function isBlocked(uid) {
       const me = getCurrentUser();
       if (!me || !uid || me.id === uid) return false;
@@ -2508,14 +2814,31 @@
         switchTab('shop'); return;
       }
 
-      const song = songId ? state.songs.find(s => s.id === songId) || null : null;
-      const targetPerf = targetPerfId ? state.performances.find(p => p.id === targetPerfId) : null;
-      const activeSong = targetPerf ? getSong(targetPerf.songId) : song;
+      if (studioState) {
+        clearInterval(studioState.timer);
+        clearInterval(studioState.meterTimer);
+        if (studioState.recorder && studioState.recorder.state !== 'inactive') {
+          try { studioState.recorder.stop(); } catch (e) {}
+        }
+        if (studioState.mixRecorder && studioState.mixRecorder.state !== 'inactive') {
+          try { studioState.mixRecorder.stop(); } catch (e) {}
+        }
+        studioState.recorder = null;
+        studioState.mixRecorder = null;
+        if (typeof revokeStudioLocalPreview === 'function') revokeStudioLocalPreview();
+        AudioEngine.stopBackingTrack();
+        if (typeof syncStudioPartnerVocals === 'function') syncStudioPartnerVocals('stop');
+      }
+      const song = songId ? state.songs.find(s => String(s.id) === String(songId)) || null : null;
+      const targetPerf = targetPerfId ? state.performances.find(p => String(p.id) === String(targetPerfId)) : null;
+      const activeSong = targetPerf ? (state.songs.find(s => String(s.id) === String(targetPerf.songId)) || song || getSong(targetPerf.songId)) : song;
       studioState = {
         song: activeSong, mode, targetPerf, duetPart: duetPart || '1',
         isRecording: false, isPaused: false, hasStarted: false,
         elapsed: 0, timer: null, meterTimer: null, effect: 'studio',
-        recorder: null, vocalSegments: [], currentSegStart: null, currentChunks: []
+        recorder: null, mixRecorder: null, vocalSegments: [], currentSegStart: null, currentChunks: [], mixChunks: [],
+        localPreviewUrl: null, localPreviewBlob: null, localPreviewMime: null, localPreviewExt: null,
+        localMixPreviewUrl: null, localMixPreviewBlob: null, localMixPreviewExt: null
       };
 
       const renderStudioModal = () => {
@@ -2591,8 +2914,12 @@
             <!-- Effects & Headphone Monitor -->
             <div class="bg-kilab-surface rounded-2xl p-3.5 border border-kilab-border space-y-3">
               <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="text-xs font-bold text-orange-300">🎧 Kulaklık Monitörü &amp; Ses</div>
+                <div class="flex items-center gap-2 text-xs font-bold text-orange-300">
+                  <span>🎧 Kulaklık Monitörü &amp; Ses</span>
+                  <span id="studioMicStatusBadge" class="px-2 py-0.5 rounded-full text-[10px] font-bold ${AudioEngine.hasLiveMicTrack() ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'}">${AudioEngine.hasLiveMicTrack() ? '🎙️ Mikrofon Hazır' : '🎙️ Mikrofon Bekleniyor'}</span>
+                </div>
                 <div class="flex flex-wrap gap-1.5">
+                  <button id="studioMicInitBtn" onclick="activateStudioMicrophone()" class="px-3 py-1.5 rounded-full text-xs font-bold border border-sky-400/50 bg-sky-500/15 text-sky-300 hover:bg-sky-500/25">🎙️ Mikrofonu Aç</button>
                   <button id="studioNsToggle" onclick="AudioEngine.toggleNoiseSuppression()" class="px-3 py-1.5 rounded-full text-xs font-bold border ${AudioEngine.noiseSuppressionEnabled !== false ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300' : 'bg-kilab-card border-kilab-border text-slate-300'}">${AudioEngine.noiseSuppressionEnabled !== false ? '🔇 Gürültü Engelleme: AÇIK' : '🔊 Gürültü Engelleme: KAPALI'}</button>
                   <button id="studioMonitorToggle" class="px-3 py-1.5 rounded-full text-xs font-bold border ${AudioEngine.monitorEnabled ? 'bg-orange-500/20 border-orange-400 text-orange-300' : 'bg-kilab-card border-kilab-border text-slate-300'}">${AudioEngine.monitorEnabled ? 'Monitör AÇIK' : 'Monitörü Aç'}</button>
                 </div>
@@ -2620,11 +2947,33 @@
               </label>
             ` : ''}
 
+            <!-- Local Recording Preview (Separate Vocal + Combined Final Mix) -->
+            <div id="studioLocalPreviewBox" class="hidden bg-emerald-950/30 rounded-2xl p-3.5 border border-emerald-500/35 space-y-3">
+              <div class="flex items-center justify-between gap-2">
+                <div class="text-xs font-bold text-emerald-300">🎧 Yerel Kayıt Önizleme <span id="studioLocalPreviewMeta" class="text-[10px] font-normal text-slate-300"></span></div>
+                <span class="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-200 text-[10px] font-bold">Çevrimdışı Hazır</span>
+              </div>
+              <div class="space-y-1">
+                <div class="text-[11px] font-semibold text-orange-300">🎤 Ayrı Vokal Kaydı (Yalnızca Vokal)</div>
+                <audio id="studioLocalPreviewAudio" controls playsinline webkit-playsinline class="w-full h-9"></audio>
+              </div>
+              <div id="studioLocalMixWrap" class="hidden space-y-1">
+                <div class="text-[11px] font-semibold text-emerald-300">🎶 Birleştirilmiş Final Mix (Vokal + Altyapı)</div>
+                <audio id="studioLocalMixPreviewAudio" controls playsinline webkit-playsinline class="w-full h-9"></audio>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <button type="button" onclick="downloadStudioLocalPreview('vocal')" class="flex-1 py-2 rounded-xl bg-orange-600/85 hover:bg-orange-600 text-xs font-bold text-white">⬇️ Vokal İndir</button>
+                <button id="studioDownloadMixBtn" type="button" onclick="downloadStudioLocalPreview('mix')" class="hidden flex-1 py-2 rounded-xl bg-emerald-600/85 hover:bg-emerald-600 text-xs font-bold text-white">⬇️ Final Mix İndir</button>
+                <button type="button" onclick="discardStudioLocalPreview()" class="flex-1 py-2 rounded-xl bg-rose-600/80 hover:bg-rose-600 text-xs font-bold text-white">🗑️ Sil &amp; Yeniden Al</button>
+              </div>
+            </div>
+
             <input id="studioCaptionInput" type="text" placeholder="Performans açıklaması..." class="w-full bg-kilab-surface border border-kilab-border rounded-xl px-4 py-2.5 text-sm" />
+            ${!location.protocol.startsWith('http') ? `<div class="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-400/30 rounded-xl px-3 py-2">ℹ️ Uygulama şu an yerel/blob ortamında çalışıyor. Yukarıdaki <strong>Yerel Vokal Önizleme</strong> ile sunucusuz dinleyip indirebilirsin; <strong>Yayınla</strong> için sunucu (http/https) bağlantısı gerekir.</div>` : ''}
             <div class="flex flex-wrap gap-2">
               <button id="studioRecBtn" class="flex-1 py-3 rounded-xl orange-btn font-bold text-sm text-white">🎤 Kaydı Başlat</button>
               <button id="studioPauseBtn" class="hidden px-4 py-3 rounded-xl bg-amber-600/80 text-white font-bold text-sm">⏸ Duraklat</button>
-              <button id="studioSaveBtn" class="flex-1 py-3 rounded-xl silver-btn text-sm font-bold">✅ Yayınla</button>
+              <button id="studioSaveBtn" class="flex-1 py-3 rounded-xl silver-btn text-sm font-bold">${location.protocol.startsWith('http') ? '✅ Yayınla' : '☁️ Yayınla (Sunucu Gerekli)'}</button>
             </div>
           </div>
         `);
@@ -2667,45 +3016,102 @@
         bindStudioEvents();
       };
       renderStudioModal();
+      bindStudioEvents();
+      startStudioMicMeter();
+      // Auto-initialize mic if permission was already granted or stream is already live
+      (async () => {
+        try {
+          const perm = await AudioDiagnostics.getMicPermissionState();
+          if (perm === 'granted' || AudioEngine.hasLiveMicTrack()) {
+            await activateStudioMicrophone(true);
+          }
+        } catch (e) {}
+      })();
+    }
 
-      document.getElementById('studioMonitorToggle').onclick = async () => {
-        AudioEngine.ensureCtx();
-        const res = await AudioEngine.enableMicMonitor(!AudioEngine.monitorEnabled);
-        showToast(res.msg, res.ok ? 'success' : 'info');
-        const btn = document.getElementById('studioMonitorToggle');
-        if (btn) {
-          btn.textContent = AudioEngine.monitorEnabled ? 'Monitör AÇIK' : 'Monitörü Aç';
-          btn.className = 'px-3 py-1.5 rounded-full text-xs font-bold border ' + (AudioEngine.monitorEnabled ? 'bg-orange-500/20 border-orange-400 text-orange-300' : 'bg-kilab-card border-kilab-border text-slate-300');
+    function updateStudioMicBadge(isLive, msg) {
+      const b = document.getElementById('studioMicStatusBadge');
+      if (b) {
+        b.textContent = msg || (isLive ? '🎙️ Mikrofon Aktif' : '🎙️ Mikrofon Kapalı');
+        b.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold ' + (isLive
+          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+          : 'bg-rose-500/20 text-rose-300 border border-rose-500/40');
+      }
+      const btn = document.getElementById('studioMicInitBtn');
+      if (btn) {
+        btn.textContent = isLive ? '🎙️ Mikrofon Aktif' : '🎙️ Mikrofonu Aç';
+      }
+    }
+
+    function startStudioMicMeter() {
+      if (!studioState) return;
+      clearInterval(studioState.meterTimer);
+      let zeroStreakMs = 0;
+      studioState.meterTimer = setInterval(() => {
+        const m = document.getElementById('studioMicMeter');
+        if (!m) return;
+        const live = AudioEngine.hasLiveMicTrack();
+        const ctxRunning = !!(AudioEngine.ctx && AudioEngine.ctx.state === 'running');
+        if (!live || !ctxRunning) {
+          m.style.width = '0%';
+          if (live && !ctxRunning) updateStudioMicBadge(false, '⚠️ Ses Motoru Bekliyor (Dokun)');
+          return;
         }
-      };
-      document.getElementById('studioRevSlider').oninput = (e) => {
-        document.getElementById('revVal').textContent = e.target.value + '%';
-        AudioEngine.applyCustomParams(Number(e.target.value), AudioEngine.delayPct);
-      };
-      document.getElementById('studioDelSlider').oninput = (e) => {
-        document.getElementById('delVal').textContent = e.target.value + '%';
-        AudioEngine.applyCustomParams(AudioEngine.reverbPct, Number(e.target.value));
-      };
-      document.querySelectorAll('.fx-btn').forEach(btn => {
-        btn.onclick = () => {
-          const fx = EFFECTS_CATALOG.find(f => f.id === btn.dataset.fx);
-          if (!fx) return;
-          if (fx.vipOnly && !vip) { showToast('Bu efekt VIP üyeler içindir!', 'error'); return; }
-          studioState.effect = fx.id; AudioEngine.applyEffect(fx.id);
-          document.querySelectorAll('.fx-btn').forEach(b => {
-            const active = b.dataset.fx === fx.id;
-            b.className = 'fx-btn px-2 py-2 rounded-xl border text-center text-[11px] transition ' + (active ? 'border-orange-400 bg-orange-500/20 text-orange-200' : 'border-kilab-border bg-kilab-card text-slate-300');
-          });
-          document.getElementById('studioRevSlider').value = AudioEngine.reverbPct;
-          document.getElementById('revVal').textContent = AudioEngine.reverbPct + '%';
-          document.getElementById('studioDelSlider').value = AudioEngine.delayPct;
-          document.getElementById('delVal').textContent = AudioEngine.delayPct + '%';
-        };
-      });
-      document.getElementById('studioRecBtn').onclick = toggleStudioRecording;
-      document.getElementById('studioPauseBtn').onclick = pauseOrResumeStudioRecording;
-      document.getElementById('studioSaveBtn').onclick = saveStudioPerformance;
-      lucide.createIcons();
+        const lvl = AudioEngine.getMicLevel();
+        m.style.width = `${lvl}%`;
+        if (lvl > 0) {
+          zeroStreakMs = 0;
+          updateStudioMicBadge(true, '🎙️ Mikrofon Aktif');
+        } else {
+          zeroStreakMs += 75;
+          if (zeroStreakMs >= 3500) {
+            updateStudioMicBadge(true, '🎙️ Sinyal Bekleniyor (Konuş)');
+          }
+        }
+      }, 75);
+    }
+
+    async function activateStudioMicrophone(silent = false) {
+      try {
+        const ctx = AudioEngine.ensureCtx();
+        if (ctx && ctx.state === 'suspended') {
+          ctx.resume().catch(() => {});
+        }
+        await AudioEngine.ensureMicPipeline(false);
+        if (AudioEngine.ctx && AudioEngine.ctx.state === 'suspended') {
+          try { await AudioEngine.ctx.resume(); } catch (re) { console.warn('AudioContext resume hatası:', re); }
+        }
+        const live = AudioEngine.hasLiveMicTrack();
+        const ctxOk = !!(AudioEngine.ctx && AudioEngine.ctx.state === 'running');
+        if (!live) {
+          updateStudioMicBadge(false, '⚠️ Mikrofon Hazır Değil');
+          if (!silent) showToast('Mikrofon akışı aktif değil.', 'error');
+          return false;
+        }
+        if (!ctxOk) {
+          updateStudioMicBadge(false, '⚠️ Ses Motoru Askıda (Dokun)');
+          if (!silent) showToast('Tarayıcı ses motoru (AudioContext) başlatılamadı. Lütfen tekrar dokunun.', 'error');
+          startStudioMicMeter();
+          return false;
+        }
+        updateStudioMicBadge(true, '🎙️ Mikrofon Aktif');
+        startStudioMicMeter();
+        if (!silent) showToast('Mikrofon aktif! Konuşarak seviye çubuğunu kontrol edebilirsin.', 'success');
+        return true;
+      } catch (err) {
+        console.error('activateStudioMicrophone hatası:', err);
+        AudioDiagnostics.lastError = { name: err && err.name, message: err && err.message, at: Date.now() };
+        updateStudioMicBadge(false, '❌ Mikrofon Hatası');
+        if (!silent) {
+          const msg = (err && (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError'))
+            ? 'Mikrofon izni reddedildi. Tarayıcı ayarlarından mikrofon izni verin.'
+            : (err && err.name === 'NotFoundError')
+              ? 'Takılı bir mikrofon bulunamadı.'
+              : ('Mikrofon başlatılamadı: ' + ((err && err.message) || 'Bilinmeyen hata'));
+          showToast(msg, 'error');
+        }
+        return false;
+      }
     }
 
     function updateStudioTimelineUI() {
@@ -2734,7 +3140,12 @@
       const dur = studioState.song.duration || 180;
       studioState.timer = setInterval(() => {
         if (!studioState || !studioState.isRecording || studioState.isPaused) return;
-        studioState.elapsed += 0.25;
+        const baNow = document.getElementById('kilabBackingAudio');
+        if (baNow && !baNow.paused && isFinite(baNow.currentTime) && baNow.currentTime > 0) {
+          studioState.elapsed = baNow.currentTime;
+        } else {
+          studioState.elapsed += 0.25;
+        }
         const t = studioState.elapsed;
         const mm = String(Math.floor(t / 60)).padStart(2, '0'), ss = String(Math.floor(t % 60)).padStart(2, '0');
         const dm = String(Math.floor(dur / 60)).padStart(2, '0'), ds = String(dur % 60).padStart(2, '0');
@@ -2758,10 +3169,7 @@
         updateStudioTimelineUI();
         if (t >= dur) finishStudioRecording(true);
       }, 250);
-      studioState.meterTimer = setInterval(() => {
-        const m = document.getElementById('studioMicMeter');
-        if (m) m.style.width = `${AudioEngine.micStream ? AudioEngine.getMicLevel() : 0}%`;
-      }, 90);
+      startStudioMicMeter();
     }
 
     function syncStudioPartnerVocals(action, targetSec = 0) {
@@ -2819,17 +3227,148 @@
       showToast('Bölüme sarıldı — bu noktadan sonraki eski kayıt sıfırlandı.', 'info');
     }
 
-    function finishStudioRecording(autoEnded = false) {
+    function revokeStudioLocalPreview() {
+      ['studioLocalPreviewAudio', 'studioLocalMixPreviewAudio'].forEach(id => {
+        const aud = document.getElementById(id);
+        if (aud) { try { aud.pause(); aud.removeAttribute('src'); aud.load(); } catch (e) {} }
+      });
+      const box = document.getElementById('studioLocalPreviewBox');
+      if (box) box.classList.add('hidden');
+      const mixWrap = document.getElementById('studioLocalMixWrap');
+      if (mixWrap) mixWrap.classList.add('hidden');
+      const mixBtn = document.getElementById('studioDownloadMixBtn');
+      if (mixBtn) mixBtn.classList.add('hidden');
+      if (studioState) {
+        if (studioState.localPreviewUrl) { try { URL.revokeObjectURL(studioState.localPreviewUrl); } catch (e) {} }
+        if (studioState.localMixPreviewUrl) { try { URL.revokeObjectURL(studioState.localMixPreviewUrl); } catch (e) {} }
+        studioState.localPreviewUrl = null;
+        studioState.localPreviewBlob = null;
+        studioState.localPreviewMime = null;
+        studioState.localPreviewExt = null;
+        studioState.localMixPreviewUrl = null;
+        studioState.localMixPreviewBlob = null;
+        studioState.localMixPreviewExt = null;
+      }
+    }
+
+    function buildStudioLocalPreview() {
+      if (!studioState || !studioState.currentChunks || !studioState.currentChunks.length) return null;
+      const makeBlob = (chunks) => {
+        if (!chunks || !chunks.length) return null;
+        const rawMime = (chunks[0] && chunks[0].type) ? chunks[0].type : 'audio/webm';
+        const mime = rawMime.startsWith('video/') ? rawMime.replace(/^video\//, 'audio/') : (rawMime || 'audio/webm');
+        const ext = mime.includes('mp4') ? 'mp4' : (mime.includes('ogg') ? 'ogg' : 'webm');
+        const blob = new Blob(chunks, { type: mime });
+        return blob.size >= 200 ? { blob, mime, ext } : null;
+      };
+      const voc = makeBlob(studioState.currentChunks);
+      if (!voc) return null;
+      const mix = makeBlob(studioState.mixChunks);
+      revokeStudioLocalPreview();
+
+      const url = URL.createObjectURL(voc.blob);
+      studioState.localPreviewUrl = url;
+      studioState.localPreviewBlob = voc.blob;
+      studioState.localPreviewMime = voc.mime;
+      studioState.localPreviewExt = voc.ext;
+
+      const box = document.getElementById('studioLocalPreviewBox');
+      const aud = document.getElementById('studioLocalPreviewAudio');
+      const meta = document.getElementById('studioLocalPreviewMeta');
+      if (aud) { aud.src = url; aud.load(); }
+      if (meta) {
+        const kb = Math.max(1, Math.round(voc.blob.size / 1024));
+        const modeLbl = { 'solo': 'Solo', 'open-duet': 'Open Duet', 'join-duet': 'Join Duet', 'group': 'Grup', 'join-group': 'Grup Katılım' }[studioState.mode] || studioState.mode;
+        meta.textContent = `(${modeLbl} • .${voc.ext.toUpperCase()} • ${kb} KB)`;
+      }
+      if (mix) {
+        const mixUrl = URL.createObjectURL(mix.blob);
+        studioState.localMixPreviewUrl = mixUrl;
+        studioState.localMixPreviewBlob = mix.blob;
+        studioState.localMixPreviewExt = mix.ext;
+        const mixWrap = document.getElementById('studioLocalMixWrap');
+        const mixAud = document.getElementById('studioLocalMixPreviewAudio');
+        const mixBtn = document.getElementById('studioDownloadMixBtn');
+        if (mixAud) { mixAud.src = mixUrl; mixAud.load(); }
+        if (mixWrap) mixWrap.classList.remove('hidden');
+        if (mixBtn) mixBtn.classList.remove('hidden');
+      }
+      if (box) box.classList.remove('hidden');
+      return url;
+    }
+
+    function downloadStudioLocalPreview(kind = 'vocal') {
+      const isMix = kind === 'mix';
+      const url = isMix ? (studioState && studioState.localMixPreviewUrl) : (studioState && studioState.localPreviewUrl);
+      const blob = isMix ? (studioState && studioState.localMixPreviewBlob) : (studioState && studioState.localPreviewBlob);
+      const ext = (isMix ? (studioState && studioState.localMixPreviewExt) : (studioState && studioState.localPreviewExt)) || 'webm';
+      if (!url || !blob) {
+        showToast('İndirilecek yerel kayıt bulunamadı.', 'info');
+        return;
+      }
+      const titleSlug = (studioState.song && studioState.song.title ? studioState.song.title : 'kilab-vokal')
+        .toLowerCase().replace(/[^a-z0-9çğıöşü]+/gi, '-').replace(/^-|-$/g, '').slice(0, 40) || 'kilab-vokal';
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${titleSlug}-${studioState.mode || 'solo'}-${isMix ? 'final-mix' : 'vokal'}-${Date.now()}.${ext}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      showToast(`${isMix ? 'Final Mix' : 'Vokal'} kaydı (.${ext}) cihazına indiriliyor!`, 'success');
+    }
+
+    function discardStudioLocalPreview() {
       if (!studioState) return;
+      revokeStudioLocalPreview();
+      studioState.currentChunks = [];
+      studioState.mixChunks = [];
+      studioState.vocalSegments = [];
+      studioState.elapsed = 0;
+      studioState.currentSegStart = null;
+      RecordingEngine.reset();
+      updateStudioTimelineUI();
+      const recBtn = document.getElementById('studioRecBtn');
+      if (recBtn) recBtn.textContent = '🎤 Kaydı Başlat';
+      showToast('Kayıt silindi. Yeniden kayıt başlatabilirsin!', 'info');
+    }
+
+    function _stopOneRecorder(rec, clearFn) {
+      if (!rec || rec.state === 'inactive') { clearFn(); return Promise.resolve(); }
+      return new Promise((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          clearFn();
+          resolve();
+        };
+        const prevOnStop = rec.onstop;
+        rec.onstop = (ev) => {
+          if (typeof prevOnStop === 'function') { try { prevOnStop(ev); } catch (e) {} }
+          finish();
+        };
+        setTimeout(finish, 1500);
+        try {
+          if (typeof rec.requestData === 'function' && rec.state === 'recording') {
+            try { rec.requestData(); } catch (re) {}
+          }
+          rec.stop();
+        } catch (e) { finish(); }
+      });
+    }
+
+    function finishStudioRecording(autoEnded = false) {
+      if (!studioState) return Promise.resolve();
       if (studioState.currentSegStart !== null && studioState.elapsed > studioState.currentSegStart) {
         studioState.vocalSegments.push({ start: studioState.currentSegStart, end: studioState.elapsed });
         RecordingEngine.addSegment({ startSec: studioState.currentSegStart, endSec: studioState.elapsed, sourceId: 'localMic' });
         studioState.currentSegStart = null;
       }
-      if (studioState.recorder && studioState.recorder.state !== 'inactive') {
-        try { studioState.recorder.stop(); } catch (e) {}
-      }
-      studioState.isRecording = false; studioState.isPaused = false;
+      const p1 = _stopOneRecorder(studioState.recorder, () => { if (studioState) studioState.recorder = null; });
+      const p2 = _stopOneRecorder(studioState.mixRecorder, () => { if (studioState) studioState.mixRecorder = null; });
+      const stopPromise = Promise.all([p1, p2]).then(() => { buildStudioLocalPreview(); });
+      studioState._stopPromise = stopPromise;
+      studioState.isRecording = false; studioState.isPaused = false; studioState._recorderStarting = false;
       clearInterval(studioState.timer); clearInterval(studioState.meterTimer);
       AudioEngine.stopBackingTrack();
       syncStudioPartnerVocals('stop');
@@ -2839,6 +3378,7 @@
       if (pauseBtn) pauseBtn.classList.add('hidden');
       if (saveBtn) saveBtn.classList.remove('hidden');
       if (autoEnded) showToast('Şarkı tamamlandı! Kaydet & Yayınla butonuna basabilirsin.', 'success');
+      return stopPromise;
     }
 
     async function pauseOrResumeStudioRecording() {
@@ -2855,6 +3395,7 @@
         if (baP) { try { baP.pause(); } catch (e) {} }
         syncStudioPartnerVocals('pause');
         if (studioState.recorder && studioState.recorder.state === 'recording') { try { studioState.recorder.pause(); } catch (e) {} }
+        if (studioState.mixRecorder && studioState.mixRecorder.state === 'recording') { try { studioState.mixRecorder.pause(); } catch (e) {} }
         if (pauseBtn) pauseBtn.textContent = '▶ Kaldığın Yerden Devam Et';
         updateStudioTimelineUI();
       } else {
@@ -2869,6 +3410,7 @@
         }
         syncStudioPartnerVocals('play', studioState.elapsed);
         if (studioState.recorder && studioState.recorder.state === 'paused') { try { studioState.recorder.resume(); } catch (e) {} }
+        if (studioState.mixRecorder && studioState.mixRecorder.state === 'paused') { try { studioState.mixRecorder.resume(); } catch (e) {} }
         if (pauseBtn) pauseBtn.textContent = '⏸ Duraklat';
       }
     }
@@ -2878,52 +3420,117 @@
       if (!studioState.song) { showToast('Lütfen önce yukarıdan bir şarkı arayıp seçin!', 'error'); return; }
       const recBtn = document.getElementById('studioRecBtn'), pauseBtn = document.getElementById('studioPauseBtn'), saveBtn = document.getElementById('studioSaveBtn');
       if (!studioState.isRecording) {
-        AudioEngine.ensureCtx();
-        WebRTCClient.unlockAudio();
-        try {
-          await AudioEngine.ensureMicPipeline(false);
-        } catch (micErr) {
-          showToast('Mikrofon izni alınamadı — yalnızca altyapı çalınıyor.', 'info');
+        if (studioState._stopPromise) {
+          await studioState._stopPromise;
         }
+        if (studioState.recorder && studioState.recorder.state !== 'inactive') {
+          showToast('Önceki kayıt henüz tamamlanıyor, lütfen bir saniye bekleyin.', 'info');
+          return;
+        }
+        studioState.recorder = null;
+        studioState._recorderStarting = false;
+
+        // Synchronous user-gesture AudioContext initialization/resume
+        const ctx = AudioEngine.ensureCtx();
+        if (ctx && ctx.state === 'suspended') {
+          ctx.resume().catch(() => {});
+        }
+        WebRTCClient.unlockAudio();
+
+        const micOk = await activateStudioMicrophone(false);
+        if (!micOk || !AudioEngine.hasLiveMicTrack()) {
+          showToast('Mikrofon aktif olmadığı için kayıt başlatılamadı. Lütfen mikrofon iznini ve cihazı kontrol edin.', 'error');
+          return;
+        }
+        if (!AudioEngine.ctx || AudioEngine.ctx.state !== 'running') {
+          try { await AudioEngine.ctx.resume(); } catch (re) {}
+        }
+        if (!AudioEngine.ctx || AudioEngine.ctx.state !== 'running') {
+          showToast('Ses motoru (AudioContext) çalışmadığı için kayıt başlatılamadı. Lütfen tekrar dokunun.', 'error');
+          return;
+        }
+        if (!AudioEngine._micSourceConnected || !AudioEngine._vocalBusConnected) {
+          showToast('Mikrofon ses hattı bağlanamadığı için kayıt başlatılamadı.', 'error');
+          return;
+        }
+        const recStream = (AudioEngine.recordDest && AudioEngine.recordDest.stream && AudioEngine.recordDest.stream.getAudioTracks().some(t => t.readyState === 'live'))
+          ? AudioEngine.recordDest.stream
+          : null;
+        if (!recStream) {
+          showToast('Kayıt için canlı vokal kanalı (recordDest) oluşturulamadı.', 'error');
+          return;
+        }
+
+        revokeStudioLocalPreview();
         studioState.isRecording = true; studioState.isPaused = false; studioState.hasStarted = true;
-        studioState.elapsed = 0; studioState.vocalSegments = []; studioState.currentSegStart = 0; studioState.currentChunks = [];
+        studioState.elapsed = 0; studioState.vocalSegments = []; studioState.currentSegStart = 0; studioState.currentChunks = []; studioState.mixChunks = [];
         RecordingEngine.reset();
-        AudioEngine.startBackingTrack(studioState.song, 0);
+        const hasBackingUrl = !!AudioEngine.resolveBackingUrl(studioState.song);
+        if (hasBackingUrl) AudioEngine.startBackingTrack(studioState.song, 0);
+        AudioEngine.ensureMixRouting();
         syncStudioPartnerVocals('play', 0);
+
+        const mixStream = (AudioEngine.mixDest && AudioEngine.mixDest.stream && AudioEngine.mixDest.stream.getAudioTracks().some(t => t.readyState === 'live'))
+          ? AudioEngine.mixDest.stream
+          : null;
+
         const startRecSynced = async () => {
-          if (!studioState || !studioState.isRecording || studioState.recorder) return;
+          if (!studioState || !studioState.isRecording || studioState.recorder || studioState._recorderStarting) return;
+          studioState._recorderStarting = true;
           try {
             if (AudioEngine.ctx && AudioEngine.ctx.state === 'suspended') {
               try { await AudioEngine.ctx.resume(); } catch (re) {}
             }
-            const recStream = (AudioEngine.webrtcDest && AudioEngine.webrtcDest.stream && AudioEngine.webrtcDest.stream.getAudioTracks().length)
-              ? AudioEngine.webrtcDest.stream
-              : AudioEngine.micStream;
-            if (recStream && typeof MediaRecorder !== 'undefined') {
-              const mimes = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'];
-              const pickedMime = mimes.find(mt => { try { return MediaRecorder.isTypeSupported(mt); } catch (e) { return false; } });
-              const opts = pickedMime ? { mimeType: pickedMime, audioBitsPerSecond: 128000 } : { audioBitsPerSecond: 128000 };
-              try {
-                studioState.recorder = new MediaRecorder(recStream, opts);
-              } catch (mrErr) {
-                studioState.recorder = AudioEngine.micStream ? new MediaRecorder(AudioEngine.micStream) : null;
-              }
-              if (studioState.recorder) {
-                studioState.recorder.ondataavailable = (ev) => { if (ev.data && ev.data.size) studioState.currentChunks.push(ev.data); };
-                studioState.recorder.start(250);
-              }
+            if (typeof MediaRecorder === 'undefined') {
+              showToast('Tarayıcınız ses kaydını (MediaRecorder) desteklemiyor.', 'error');
+              studioState.isRecording = false;
+              return;
             }
-          } catch (e) {}
+            const mimes = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'];
+            const pickedMime = mimes.find(mt => { try { return MediaRecorder.isTypeSupported(mt); } catch (e) { return false; } });
+            const opts = pickedMime ? { mimeType: pickedMime, audioBitsPerSecond: 128000 } : { audioBitsPerSecond: 128000 };
+            const createRec = (stream, chunkTarget) => {
+              let r;
+              try { r = new MediaRecorder(stream, opts); }
+              catch (mrErr) { r = new MediaRecorder(stream); }
+              r.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0 && studioState) chunkTarget.push(ev.data); };
+              r.onerror = (ev) => {
+                console.error('MediaRecorder hatası:', ev);
+                AudioDiagnostics.lastError = { name: 'MediaRecorderError', message: String(ev && ev.error ? ev.error.message : 'Kayıt hatası'), at: Date.now() };
+              };
+              r.start(250);
+              return r;
+            };
+            studioState.recorder = createRec(recStream, studioState.currentChunks);
+            if (mixStream) {
+              try { studioState.mixRecorder = createRec(mixStream, studioState.mixChunks); }
+              catch (me) { console.warn('mixRecorder başlatılamadı:', me); }
+            }
+          } catch (e) {
+            console.error('startRecSynced hatası:', e);
+            AudioDiagnostics.lastError = { name: e && e.name, message: e && e.message, at: Date.now() };
+            showToast('Ses kaydedici başlatılamadı: ' + ((e && e.message) || 'Bilinmeyen hata'), 'error');
+          } finally {
+            if (studioState) studioState._recorderStarting = false;
+          }
         };
-        const ba = document.getElementById('kilabBackingAudio');
-        if (ba && ba.readyState >= 3 && !ba.paused) startRecSynced();
-        else if (ba) {
-          ba.addEventListener('playing', () => {
-            if (studioState) studioState.elapsed = ba.currentTime || 0;
+
+        const ba = hasBackingUrl ? document.getElementById('kilabBackingAudio') : null;
+        if (!hasBackingUrl || (ba && ba.readyState >= 3 && !ba.paused)) {
+          await startRecSynced();
+        } else if (ba) {
+          let recTriggered = false;
+          const triggerOnce = () => {
+            if (recTriggered) return;
+            recTriggered = true;
+            if (studioState && isFinite(ba.currentTime)) studioState.elapsed = ba.currentTime || 0;
             startRecSynced();
-          }, { once: true });
-          setTimeout(startRecSynced, 180);
-        } else startRecSynced();
+          };
+          ba.addEventListener('playing', triggerOnce, { once: true });
+          ba.addEventListener('error', triggerOnce, { once: true });
+        } else {
+          await startRecSynced();
+        }
         if (recBtn) recBtn.textContent = '⏹ Erken Bitir';
         if (pauseBtn) { pauseBtn.classList.remove('hidden'); pauseBtn.textContent = '⏸ Duraklat'; }
         if (saveBtn) saveBtn.classList.remove('hidden');
@@ -2941,21 +3548,45 @@
       sel.innerHTML = '<option value="">-- Şarkı Seç (' + matched.length + ' sonuç) --</option>' + matched.map(sg => `<option value="${sg.id}">${escapeHtml(sg.title)} — ${escapeHtml(sg.artist)} (${escapeHtml(sg.genre||'Pop')})</option>`).join('');
     }
     async function uploadRecordedChunks(chunks) {
-      if (!chunks || !chunks.length || !location.protocol.startsWith('http')) return null;
+      window.__kilabLastUploadError = null;
+      if (!chunks || !chunks.length) {
+        window.__kilabLastUploadError = 'Kayıt parçası (chunks) boş.';
+        console.error('[KILAB Upload]', window.__kilabLastUploadError);
+        return null;
+      }
+      if (!location.protocol.startsWith('http')) {
+        window.__kilabLastUploadError = 'Yükleme için uygulama http/https üzerinden açılmalıdır (mevcut: ' + location.protocol + ').';
+        console.error('[KILAB Upload]', window.__kilabLastUploadError);
+        return null;
+      }
       try {
-        const mime = (chunks[0] && chunks[0].type) ? chunks[0].type : 'audio/webm';
+        const rawMime = (chunks[0] && chunks[0].type) ? chunks[0].type : 'audio/webm';
+        const mime = rawMime.startsWith('video/') ? rawMime.replace(/^video\//, 'audio/') : (rawMime || 'audio/webm');
         const ext = mime.includes('mp4') ? 'mp4' : (mime.includes('ogg') ? 'ogg' : 'webm');
         const blob = new Blob(chunks, { type: mime });
-        if (blob.size < 200) return null;
+        console.log('[KILAB Upload] Hazırlanan blob:', { size: blob.size, rawMime, mime, chunks: chunks.length });
+        if (blob.size < 200) {
+          window.__kilabLastUploadError = 'Kayıt boyutu çok küçük (' + blob.size + ' byte).';
+          console.error('[KILAB Upload]', window.__kilabLastUploadError);
+          return null;
+        }
         const fileName = 'vocal_' + Date.now() + '.' + ext;
         const me = typeof getCurrentUser === 'function' ? getCurrentUser() : null;
-        const hdrs = { 'Content-Type': mime.split(';')[0] || 'audio/webm', 'x-file-name': encodeURIComponent(fileName) };
+        const binCt = (mime.split(';')[0] || 'application/octet-stream').trim();
+        const hdrs = { 'Content-Type': binCt.startsWith('audio/') ? binCt : 'application/octet-stream', 'x-file-name': encodeURIComponent(fileName) };
         if (me && me.id) hdrs['x-user-id'] = me.id;
         try {
           const rBin = await fetch('/api/audio/upload', { method: 'POST', headers: hdrs, body: blob });
-          const dBin = await rBin.json();
-          if (dBin && dBin.ok && dBin.url) return dBin.url;
-        } catch (be) {}
+          const txtBin = await rBin.text();
+          let dBin = null;
+          try { dBin = JSON.parse(txtBin); } catch (je) {}
+          if (rBin.ok && dBin && dBin.ok && dBin.url) return dBin.url;
+          window.__kilabLastUploadError = 'HTTP ' + rBin.status + ': ' + ((dBin && dBin.error) ? dBin.error : txtBin.slice(0, 120));
+          console.warn('[KILAB Upload] Binary upload başarısız, JSON fallback deneniyor:', window.__kilabLastUploadError);
+        } catch (be) {
+          window.__kilabLastUploadError = 'Ağ/Binary hata: ' + ((be && be.message) || be);
+          console.warn('[KILAB Upload] Binary fetch hatası, JSON fallback deneniyor:', be);
+        }
         const dataUrl = await new Promise((res, rej) => {
           const fr = new FileReader();
           fr.onload = () => res(fr.result);
@@ -2967,21 +3598,52 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ fileName, dataUrl, userId: me ? me.id : undefined })
         });
-        const d = await r.json();
-        return (d && d.ok && d.url) ? d.url : null;
-      } catch (e) { return null; }
+        const txt = await r.text();
+        let d = null;
+        try { d = JSON.parse(txt); } catch (je) {}
+        if (r.ok && d && d.ok && d.url) {
+          window.__kilabLastUploadError = null;
+          return d.url;
+        }
+        window.__kilabLastUploadError = 'HTTP ' + r.status + ': ' + ((d && d.error) ? d.error : txt.slice(0, 120));
+        console.error('[KILAB Upload] JSON upload başarısız:', window.__kilabLastUploadError);
+        return null;
+      } catch (e) {
+        window.__kilabLastUploadError = (e && e.message) || 'Bilinmeyen yükleme hatası';
+        console.error('[KILAB Upload] İstisna:', e);
+        return null;
+      }
     }
 
     async function saveStudioPerformance() {
       const me = getCurrentUser(); if (!me || !studioState || !studioState.song) return;
-      if (studioState.isRecording) finishStudioRecording(false);
-      await new Promise(r => setTimeout(r, 250));
+      if (studioState.isRecording) {
+        await finishStudioRecording(false);
+      } else if (studioState._stopPromise) {
+        await studioState._stopPromise;
+      }
+      const totalBytes = (studioState.currentChunks || []).reduce((acc, c) => acc + (c ? c.size : 0), 0);
+      if (!studioState.currentChunks || !studioState.currentChunks.length || totalBytes < 200) {
+        showToast('Geçerli bir vokal kaydı alınamadı (kayıt verisi boş). Lütfen mikrofonun açık olduğundan emin olup tekrar kaydedin.', 'error');
+        return;
+      }
+      if (!studioState.localPreviewUrl) buildStudioLocalPreview();
+      if (!location.protocol.startsWith('http')) {
+        showToast('Yayınlama işlemi için sunucu (http/https) bağlantısı gereklidir. Kaydını yukarıdaki Yerel Vokal Önizleme alanından dinleyebilir veya cihazına indirebilirsin.', 'info');
+        return;
+      }
       const saveBtn = document.getElementById('studioSaveBtn');
       if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = '⏳ Yayınlanıyor...'; }
       const cap = document.getElementById('studioCaptionInput').value.trim() || `${studioState.song.title} performansım`;
       const privChk = document.getElementById('studioPrivateChk');
       const isPrivate = privChk ? privChk.checked : false;
       const vocalUrl = await uploadRecordedChunks(studioState.currentChunks);
+      if (!vocalUrl) {
+        if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = '✅ Yayınla'; }
+        const detail = window.__kilabLastUploadError ? (' (' + window.__kilabLastUploadError + ')') : '';
+        showToast('Vokal kaydı sunucuya yüklenemedi' + detail, 'error');
+        return;
+      }
       const fullDur = Number(studioState.song.duration) || 180;
 
       if (studioState.mode === 'join-group' && studioState.targetPerf) {
@@ -3033,6 +3695,8 @@
       if (studioState) {
         clearInterval(studioState.timer); clearInterval(studioState.meterTimer);
         if (studioState.recorder && studioState.recorder.state !== 'inactive') { try { studioState.recorder.stop(); } catch (e) {} }
+        if (studioState.mixRecorder && studioState.mixRecorder.state !== 'inactive') { try { studioState.mixRecorder.stop(); } catch (e) {} }
+        revokeStudioLocalPreview();
         studioState = null;
       }
       AudioEngine.stopBackingTrack(); AudioEngine.stopMicStream(); syncStudioPartnerVocals('stop'); closeModal();
@@ -5728,7 +6392,12 @@
     document.getElementById('mobileMenuBtn').onclick = () => document.getElementById('mobileDrawer').classList.remove('hidden');
     document.getElementById('closeMobileDrawer').onclick = () => document.getElementById('mobileDrawer').classList.add('hidden');
 
-    document.addEventListener('pointerdown', () => { if (activeLiveRoomId || activeVoiceRoomId) WebRTCClient.unlockAudio(); }, { passive: true });
+    document.addEventListener('pointerdown', () => {
+      if (activeLiveRoomId || activeVoiceRoomId) WebRTCClient.unlockAudio();
+      else if (typeof studioState !== 'undefined' && studioState && AudioEngine.ctx && AudioEngine.ctx.state === 'suspended') {
+        AudioEngine.ctx.resume().catch(() => {});
+      }
+    }, { passive: true });
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible' && AudioEngine.ctx && AudioEngine.ctx.state === 'suspended') {
         AudioEngine.ctx.resume().catch(() => {});

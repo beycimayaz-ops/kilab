@@ -1180,7 +1180,8 @@ app.post('/api/audio/upload', rateLimit(20, 60000), async (req, res) => {
     const reqUserId = String(req.headers['x-user-id'] || (req.body && req.body.userId) || '').trim();
     if (reqUserId && sharedState && Array.isArray(sharedState.users)) {
       const actor = sharedState.users.find(u => u.id === reqUserId);
-      if (!actor || actor.banned || actor.frozenAt) {
+      const isDeleted = sharedState.deletedUserIds && Array.isArray(sharedState.deletedUserIds) && sharedState.deletedUserIds.includes(reqUserId);
+      if (isDeleted || (actor && (actor.banned || actor.frozenAt))) {
         return res.status(403).json({ ok: false, error: 'Bu hesap ile ses yükleme yetkiniz yok.' });
       }
     }
@@ -1190,7 +1191,7 @@ app.post('/api/audio/upload', rateLimit(20, 60000), async (req, res) => {
     let fileName = '';
     let fullMime = 'audio/mpeg';
 
-    if (reqCt.startsWith('audio/') || reqCt.startsWith('application/octet-stream')) {
+    if (reqCt.startsWith('audio/') || reqCt.startsWith('application/octet-stream') || reqCt.startsWith('video/webm') || reqCt.startsWith('video/mp4')) {
       fileName = decodeURIComponent(String(req.headers['x-file-name'] || 'upload.webm'));
       fullMime = reqCt.split(';')[0].trim();
       const rawChunks = [];
@@ -1213,9 +1214,9 @@ app.post('/api/audio/upload', rateLimit(20, 60000), async (req, res) => {
     } else {
       const body = req.body || {};
       fileName = body.fileName || '';
-      const m = String(body.dataUrl || '').match(/^data:([a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+_-]+)(?:;[^,]*)?;base64,(.+)$/);
+      const m = String(body.dataUrl || '').match(/^data:([a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+_-]+)?(?:;[^,]*)?;base64,(.+)$/);
       if (!m) return res.status(400).json({ ok: false, error: 'Geçersiz ses dosyası formatı.' });
-      fullMime = (m[1] || 'audio/mpeg').toLowerCase();
+      fullMime = (m[1] || 'audio/webm').toLowerCase();
       buf = Buffer.from(m[2], 'base64');
     }
 
@@ -1255,13 +1256,15 @@ app.post('/api/audio/upload', rateLimit(20, 60000), async (req, res) => {
         }
       } catch (se) { console.warn('Supabase ses yükleme uyarısı:', se.message); }
     }
+    if (!fs.existsSync(AUDIO_DIR)) fs.mkdirSync(AUDIO_DIR, { recursive: true });
     fs.writeFileSync(path.join(AUDIO_DIR, id), buf);
     res.json({ ok: true, id, url: '/api/audio/' + id, name: String(fileName || id), size: buf.length, mime: uploadMime });
   } catch (e) {
+    console.error('/api/audio/upload hatası:', e && e.message);
     if (e && e.message === 'PAYLOAD_TOO_LARGE') {
       return res.status(413).json({ ok: false, error: 'Ses dosyası en fazla 25MB olabilir.' });
     }
-    res.status(500).json({ ok: false, error: 'Ses yüklenemedi.' });
+    res.status(500).json({ ok: false, error: 'Ses yüklenemedi: ' + ((e && e.message) || 'Sunucu hatası') });
   }
 });
 

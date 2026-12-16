@@ -948,7 +948,7 @@ app.post('/api/profile/view', async (req, res) => {
     targetId,
     viewerId,
     viewedAt: nowMs,
-    dateTimeStr: new Date(nowMs).toLocaleString('tr-TR')
+    dateTimeStr: new Date(nowMs).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
   };
   sharedState.profileViews.unshift(viewObj);
   if (sharedState.profileViews.length > 5000) sharedState.profileViews = sharedState.profileViews.slice(0, 5000);
@@ -1393,6 +1393,44 @@ app.post('/api/performances/comment', async (req, res) => {
   persistSharedState(sharedState);
   broadcastState();
   res.json({ ok: true, comment, comments: p.comments });
+});
+
+app.post('/api/performances/comment/delete', async (req, res) => {
+  await cloudLoadPromise;
+  const { perfId, commentId, userId } = req.body || {};
+  if (!perfId || !commentId || !userId || !sharedState) return res.status(400).json({ ok: false });
+  const p = (sharedState.performances || []).find(x => x.id === perfId);
+  if (!p) return res.status(404).json({ ok: false });
+  p.comments = Array.isArray(p.comments) ? p.comments : [];
+  const target = p.comments.find(c => c.id === commentId);
+  if (!target) return res.json({ ok: true });
+  const actor = (sharedState.users || []).find(u => u.id === userId);
+  const canDel = target.userId === userId || p.ownerId === userId || (p.partners || []).includes(userId) || (actor && (actor.isOfficialAdminAccount || (actor.sitePerms && actor.sitePerms.canDeletePerfs)));
+  if (!canDel) return res.status(403).json({ ok: false, error: 'Bu yorumu silme yetkiniz yok.' });
+  p.deletedCommentIds = Array.from(new Set([...(p.deletedCommentIds || []), commentId]));
+  p.comments = p.comments.filter(c => c.id !== commentId);
+  persistSharedState(sharedState);
+  broadcastState();
+  res.json({ ok: true });
+});
+
+app.post('/api/users/block', async (req, res) => {
+  await cloudLoadPromise;
+  const { userId, targetId } = req.body || {};
+  if (!userId || !targetId || !sharedState) return res.status(400).json({ ok: false });
+  const me = (sharedState.users || []).find(u => u.id === userId);
+  const target = (sharedState.users || []).find(u => u.id === targetId);
+  if (!me) return res.status(404).json({ ok: false });
+  me.blockedUsers = Array.from(new Set([...(me.blockedUsers || []), targetId]));
+  me.following = (me.following || []).filter(x => x !== targetId);
+  me.followers = (me.followers || []).filter(x => x !== targetId);
+  if (target) {
+    target.followers = (target.followers || []).filter(x => x !== userId);
+    target.following = (target.following || []).filter(x => x !== userId);
+  }
+  persistSharedState(sharedState);
+  broadcastState();
+  res.json({ ok: true });
 });
 
 app.post('/api/voice/seat', async (req, res) => {

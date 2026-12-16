@@ -425,21 +425,30 @@
         const r = (state.liveRooms || []).find(x => x.id === activeLiveRoomId);
         if (r) {
           const onMic = r.mic1UserId === me.id || r.mic2UserId === me.id;
-          mustMute = !onMic || (r.mutedUsers || []).includes(me.id);
+          mustMute = !onMic || (r.mutedUsers || []).includes(me.id) || !!WebRTCClient._userSelfMuted;
         }
       }
       if (WebRTCClient.localStream) {
         if (mustMute) {
           WebRTCClient.micMuted = true;
           WebRTCClient.localStream.getAudioTracks().forEach(t => { t.enabled = false; });
+          if (AudioEngine.micStream) AudioEngine.micStream.getAudioTracks().forEach(t => { t.enabled = false; });
+          Object.values(WebRTCClient.peers || {}).forEach(pc => {
+            try { (pc.getSenders ? pc.getSenders() : []).forEach(s => { if (s.track && s.track.kind === 'audio') s.track.enabled = false; }); } catch (e) {}
+          });
           if (AudioEngine.micInputGain && AudioEngine.ctx) {
             try { AudioEngine.micInputGain.gain.setTargetAtTime(0, AudioEngine.ctx.currentTime, 0.01); } catch (e) {}
           }
         } else {
           WebRTCClient.micMuted = false;
           WebRTCClient.localStream.getAudioTracks().forEach(t => { t.enabled = true; });
+          if (AudioEngine.micStream) AudioEngine.micStream.getAudioTracks().forEach(t => { t.enabled = true; });
+          Object.values(WebRTCClient.peers || {}).forEach(pc => {
+            try { (pc.getSenders ? pc.getSenders() : []).forEach(s => { if (s.track && s.track.kind === 'audio') s.track.enabled = true; }); } catch (e) {}
+          });
           if (AudioEngine.micInputGain && AudioEngine.ctx) {
-            try { AudioEngine.micInputGain.gain.setTargetAtTime(Math.max(0.1, AudioEngine.micVolume * 1.45), AudioEngine.ctx.currentTime, 0.02); } catch (e) {}
+            const gVal = AudioEngine.micVolume <= 0.01 ? 0 : AudioEngine.micVolume * 1.45;
+            try { AudioEngine.micInputGain.gain.setTargetAtTime(gVal, AudioEngine.ctx.currentTime, 0.02); } catch (e) {}
           }
         }
       }
@@ -1162,10 +1171,12 @@
       monitorEnabled: false, noiseSuppressionEnabled: true, wiredHeadphoneMode: false, _deviceChangeBound: false, noiseGateGain: null, _noiseGateTimer: null, currentEffect: 'studio', reverbPct: 22, delayPct: 6,
       micVolume: 1.45, musicVolume: 0.85, roomMasterVolume: 1.0, synthTimer: null, audioEl: null, musicGain: null, musicMediaSrc: null, masterMixLimiter: null,
 
-      _activateAudioSession() {
+      _activateAudioSession(mode = null) {
         try {
-          if (navigator.audioSession && navigator.audioSession.type !== 'play-and-record') {
-            navigator.audioSession.type = 'play-and-record';
+          if (!navigator.audioSession) return;
+          const target = mode || ((this.hasLiveMicTrack() || activeLiveRoomId || activeVoiceRoomId || (typeof studioState !== 'undefined' && studioState && studioState.recording)) ? 'play-and-record' : 'playback');
+          if (navigator.audioSession.type !== target) {
+            navigator.audioSession.type = target;
           }
         } catch (e) {}
       },
@@ -1450,7 +1461,7 @@
               if (preferredOutId) this.applyOutputDevice(preferredOutId);
             } catch (e) {}
           }
-          this._activateAudioSession();
+          this._activateAudioSession('play-and-record');
           const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
           const ns = forWebRTC ? (this.noiseSuppressionEnabled !== false) : !!this.noiseSuppressionEnabled;
           const useEc = forWebRTC && !this.wiredHeadphoneMode;
@@ -1458,7 +1469,7 @@
           const audioConstraints = isIOS
             ? { echoCancellation: useEc, noiseSuppression: ns, autoGainControl: useAgc }
             : { echoCancellation: useEc, noiseSuppression: ns, autoGainControl: useAgc, channelCount: { ideal: 1 }, sampleRate: { ideal: 48000 }, sampleSize: { ideal: 16 } };
-          if (preferredMicId && !isIOS) audioConstraints.deviceId = { ideal: preferredMicId };
+          if (preferredMicId) audioConstraints.deviceId = { ideal: preferredMicId };
           if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
             throw new Error('Tarayıcı mikrofon erişimini (getUserMedia) desteklemiyor.');
           }
@@ -1606,8 +1617,10 @@
       },
       setMicVolume(v) {
         this.micVolume = Math.max(0, Math.min(2.0, Number(v)));
-        if (this.ctx && this.micInputGain) this.micInputGain.gain.setTargetAtTime(this.micVolume * 1.3, this.ctx.currentTime, 0.02);
-        if (this.ctx && this.micMonitorGain && this.monitorEnabled) this.micMonitorGain.gain.setTargetAtTime(Math.min(1.5, this.micVolume), this.ctx.currentTime, 0.02);
+        const muted = typeof WebRTCClient !== 'undefined' && (WebRTCClient.micMuted || WebRTCClient._userSelfMuted);
+        const targetGain = muted ? 0 : (this.micVolume <= 0.01 ? 0 : this.micVolume * 1.3);
+        if (this.ctx && this.micInputGain) this.micInputGain.gain.setTargetAtTime(targetGain, this.ctx.currentTime, 0.02);
+        if (this.ctx && this.micMonitorGain && this.monitorEnabled) this.micMonitorGain.gain.setTargetAtTime(muted ? 0 : Math.min(1.5, this.micVolume), this.ctx.currentTime, 0.02);
       },
 
       setMusicVolume(v) {
@@ -1698,7 +1711,13 @@
         const ctx = this.ensureCtx(); if (!ctx) return;
         const url = this.resolveBackingUrl(song);
         if (url) {
+          const _isIOSNow = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+          this._activateAudioSession((this.hasLiveMicTrack() || activeLiveRoomId || activeVoiceRoomId) ? 'play-and-record' : 'playback');
           let el = document.getElementById('kilabBackingAudio');
+          if (el && _isIOSNow && !activeLiveRoomId && el._kilabGainWired) {
+            try { el.pause(); el.src = ''; el.remove(); } catch (e) {}
+            el = null;
+          }
           if (!el) {
             el = document.createElement('audio');
             el.id = 'kilabBackingAudio';
@@ -1821,7 +1840,7 @@
       remoteAudioNodes: {},
       localStream: null,
       roomId: null,
-      micMuted: false,
+      micMuted: false, _userSelfMuted: false,
       _attachRemoteStereoCentering(remoteId, remoteStream, aud) {
         if (!remoteStream || !aud) return;
         // Keep native <audio> unmuted so iOS Safari, Android Chrome, and 3.5mm/Lightning/USB-C adapters always play reliably.
@@ -1895,6 +1914,7 @@
           const stream = (await AudioEngine.ensureMicPipeline(true)) || await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
           this.localStream = stream;
           this.micMuted = false;
+          this._userSelfMuted = false;
           const track = stream.getAudioTracks()[0];
           for (const pc of Object.values(this.peers)) {
             try {
@@ -1950,16 +1970,27 @@
         if (!this.localStream) {
           const ok = await this.enableMic();
           if (ok) showToast('Mikrofonun açıldı!', 'success');
+          if (activeLiveRoomId) renderLiveRoomModal(); else if (activeVoiceRoomId) renderVoiceRoomModal();
           return;
         }
         this.micMuted = !this.micMuted;
+        this._userSelfMuted = this.micMuted;
         this.localStream.getAudioTracks().forEach(t => { t.enabled = !this.micMuted; });
+        if (AudioEngine.micStream) AudioEngine.micStream.getAudioTracks().forEach(t => { t.enabled = !this.micMuted; });
+        Object.values(this.peers || {}).forEach(pc => {
+          try { (pc.getSenders ? pc.getSenders() : []).forEach(s => { if (s.track && s.track.kind === 'audio') s.track.enabled = !this.micMuted; }); } catch (e) {}
+        });
         if (AudioEngine.micInputGain && AudioEngine.ctx) {
           try {
-            AudioEngine.micInputGain.gain.setTargetAtTime(this.micMuted ? 0 : Math.max(0.1, AudioEngine.micVolume * 1.15), AudioEngine.ctx.currentTime, 0.02);
+            const gVal = this.micMuted ? 0 : (AudioEngine.micVolume <= 0.01 ? 0 : AudioEngine.micVolume * 1.3);
+            AudioEngine.micInputGain.gain.setTargetAtTime(gVal, AudioEngine.ctx.currentTime, 0.02);
           } catch (e) {}
         }
-        showToast(this.micMuted ? 'Mikrofonun kapatıldı.' : 'Mikrofonun açıldı!', 'info');
+        if (this.ws && this.ws.readyState === 1) {
+          try { this.ws.send(JSON.stringify({ type: 'mic-state-changed', active: !this.micMuted })); } catch (e) {}
+        }
+        showToast(this.micMuted ? 'Mikrofonun kapatıldı 🔇' : 'Mikrofonun açıldı 🎙️', 'info');
+        if (activeLiveRoomId) renderLiveRoomModal(); else if (activeVoiceRoomId) renderVoiceRoomModal();
       },
       async joinRoom(roomId, withMic = false) {
         this.leaveRoom();
@@ -2156,6 +2187,7 @@
     function getCurrentUser() { return state.users.find(u => u.id === state.currentUserId) || null; }
     function getUser(id) { return state.users.find(u => u.id === id) || { id: 'unknown', displayName: 'Bilinmeyen', username: 'anonim', initials: '??', avatarBg: 'from-slate-700 to-slate-900', verified: 'none', activeFrame: 'none', earnedFrames: [], followers: [], following: [], blockedUsers: [], coins: 0, giftsReceived: 0 }; }
     function getSong(id) { return state.songs.find(s => String(s.id) === String(id)) || state.songs[0] || { id: 'none', title: 'Altyapı', artist: 'KILAB', duration: 30, bpm: 100, baseFreq: 261.63, lyrics: [] }; }
+    function isPerfBlocked(p) { if (!p) return true; if (isBlocked(p.ownerId)) return true; return (p.partners || []).some(pid => isBlocked(pid)); }
     function isBlocked(uid) {
       const me = getCurrentUser();
       if (!me || !uid || me.id === uid) return false;
@@ -2405,7 +2437,7 @@
       const q = (state.searchQuery || '').toLowerCase().trim();
       const filteredSongs = state.songs.filter(s => !q || s.title.toLowerCase().includes(q) || s.artist.toLowerCase().includes(q));
       const matchedUsers = state.users.filter(u => !u.frozenAt && !isBlocked(u.id) && (!q || u.displayName.toLowerCase().includes(q) || u.username.toLowerCase().includes(q)));
-      const publicPerfs = state.performances.filter(p => !p.isPrivate && !isBlocked(p.ownerId));
+      const publicPerfs = state.performances.filter(p => !p.isPrivate && !isPerfBlocked(p));
       // Auto ranking by listens + likes, plus admin featured!
       const autoRanked = [...publicPerfs].sort((a, b) => (b.listens + b.likes.length * 10) - (a.listens + a.likes.length * 10));
       const isPinnedActive = (key, pid) => {
@@ -2598,7 +2630,7 @@
       const me = getCurrentUser();
       const following = me ? (me.following || []) : [];
       const feedActs = (state.activities || []).filter(a => !isBlocked(a.actorId) && (!me || following.includes(a.actorId) || a.actorId === me.id));
-      const visiblePerfs = state.performances.filter(p => !isBlocked(p.ownerId) && (!p.isPrivate || (me && (p.ownerId === me.id || p.invitedUserIds.includes(me.id) || p.partners.includes(me.id)))) && (!me || !following.length || following.includes(p.ownerId) || p.ownerId === me.id || (p.partners || []).some(pid => following.includes(pid))));
+      const visiblePerfs = state.performances.filter(p => !isPerfBlocked(p) && (!p.isPrivate || (me && (p.ownerId === me.id || p.invitedUserIds.includes(me.id) || p.partners.includes(me.id)))) && (!me || !following.length || following.includes(p.ownerId) || p.ownerId === me.id || (p.partners || []).some(pid => following.includes(pid))));
       container.innerHTML = `
         <div class="max-w-2xl mx-auto space-y-5">
           <div class="glass rounded-2xl p-4 flex items-center justify-between">
@@ -2684,7 +2716,7 @@
           </div>
           <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
             ${filtered.map(sg => {
-              const songPerfs = state.performances.filter(p => p.songId === sg.id && !isBlocked(p.ownerId));
+              const songPerfs = state.performances.filter(p => p.songId === sg.id && !isPerfBlocked(p));
               return `
                 <div class="glass rounded-2xl p-4 space-y-3 border border-kilab-border hover:border-orange-500/40 transition">
                   <div class="flex justify-between items-start gap-2">
@@ -2713,7 +2745,7 @@
 
     function openSongDetailModal(songId) {
       const sg = getSong(songId);
-      const allPerfs = state.performances.filter(p => p.songId === songId && !isBlocked(p.ownerId));
+      const allPerfs = state.performances.filter(p => p.songId === songId && !isPerfBlocked(p));
       const activeDuets = allPerfs.filter(p => p.mode === 'open-duet' && !isDuetExpired(p));
       const pastDuets = allPerfs.filter(p => p.mode === 'duet' || p.mode === 'group' || (p.mode === 'open-duet' && isDuetExpired(p)));
       const solos = allPerfs.filter(p => p.mode === 'solo');
@@ -2747,7 +2779,7 @@
       if (!clean) { dd.classList.add('hidden'); dd.innerHTML = ''; return; }
       const users = (state.users || []).filter(u => !u.frozenAt && !isBlocked(u.id) && (u.displayName.toLowerCase().includes(clean) || u.username.toLowerCase().includes(clean)));
       const songs = (state.songs || []).filter(sg => sg.title.toLowerCase().includes(clean) || sg.artist.toLowerCase().includes(clean));
-      const perfs = (state.performances || []).filter(p => !isBlocked(p.ownerId) && ((p.caption || '').toLowerCase().includes(clean) || getSong(p.songId).title.toLowerCase().includes(clean)));
+      const perfs = (state.performances || []).filter(p => !isPerfBlocked(p) && ((p.caption || '').toLowerCase().includes(clean) || getSong(p.songId).title.toLowerCase().includes(clean)));
       dd.classList.remove('hidden');
       dd.innerHTML = `
         <div class="flex justify-between items-center text-[11px] text-slate-400"><span>Arama Sonuçları: "${escapeHtml(q)}"</span><button onclick="document.getElementById('globalSearchDropdown').classList.add('hidden')" class="text-slate-300 hover:text-white">Kapat ✕</button></div>
@@ -2773,7 +2805,7 @@
         if (!me || !following.length) return true;
         return p.ownerId === me.id || following.includes(p.ownerId) || (owner && owner.verified === 'blue');
       });
-      const groupDuets = state.performances.filter(p => p.mode === 'group' && !isBlocked(p.ownerId) && (!p.isPrivate || (me && (p.ownerId === me.id || p.invitedUserIds.includes(me.id) || p.partners.includes(me.id)))));
+      const groupDuets = state.performances.filter(p => p.mode === 'group' && !isPerfBlocked(p) && (!p.isPrivate || (me && (p.ownerId === me.id || p.invitedUserIds.includes(me.id) || p.partners.includes(me.id)))));
       container.innerHTML = `
         <div class="space-y-6">
           <div class="glass rounded-2xl p-5 flex flex-wrap items-center justify-between gap-3">
@@ -3490,7 +3522,10 @@
       const aud = document.getElementById('studioLocalPreviewAudio');
       if (!aud || !ctx) return;
       if (ctx.state === 'suspended') ctx.resume().catch(() => {});
-      if (!aud._kilabPostChainWired) {
+      const _isIOSPost = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      if (_isIOSPost) {
+        aud.volume = Math.max(0, Math.min(1, (AudioEngine.micVolume || 1.45) / 1.45));
+      } else if (!aud._kilabPostChainWired) {
         try {
           const src = ctx.createMediaElementSource(aud);
           const eqLow = ctx.createBiquadFilter(); eqLow.type = 'lowshelf'; eqLow.frequency.value = 220;
@@ -4113,9 +4148,11 @@
     }
 
     function openLiveRoom(roomId) {
+      closePerformancePlayerCompletely();
       const r = state.liveRooms.find(x => x.id === roomId), me = getCurrentUser();
       if (!me) { showToast('Canlı yayınlara girmek için kayıt olmalısın!', 'error'); openAuthModal('signup'); return; }
       if (!r) return;
+      if (isBlocked(r.hostId)) { showToast('🚫 Engelleme nedeniyle bu canlı yayına katılamazsınız.', 'error'); return; }
       if (me && (r.bannedUsers || []).includes(me.id)) {
         openModal('<div class="p-6 text-center space-y-3"><div class="text-3xl">🚫</div><h3 class="text-base font-black text-rose-400">Yayından engellendiniz</h3><p class="text-xs text-slate-300">Bu canlı yayına girişiniz engellenmiştir.</p><button onclick="closeModal();" class="px-5 py-2 rounded-xl orange-btn text-xs font-bold text-white">Tamam</button></div>');
         return;
@@ -4394,7 +4431,6 @@
             const inviter = getUser(r.mic2InviteFrom || r.mic1UserId || r.hostId);
             return `<div class="mx-3 mt-1.5 shrink-0 bg-orange-500/30 border-2 border-orange-400 rounded-2xl p-3 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-lg z-30"><span class="font-bold text-orange-100">🎙️ <strong>${escapeHtml(inviter.displayName)}</strong> (@${escapeHtml(inviter.username)}) seni mikrofona davet ediyor, hazır mısın?</span><div class="flex gap-2 shrink-0"><button onclick="acceptMic2Invite('${r.id}')" class="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 font-black text-white">✅ Kabul Et</button><button onclick="declineMic2Invite('${r.id}')" class="px-3.5 py-1.5 rounded-xl bg-slate-700 hover:bg-slate-600 font-bold text-slate-200">❌ Reddet</button></div></div>`;
           })() : ''}
-          ${r.ghostAdminSpeaking && r.ghostAdminSpeaking.active ? `<div class="mx-3 mt-1.5 shrink-0 bg-emerald-500/20 border border-emerald-400/50 rounded-xl px-3 py-1.5 text-[11px] font-bold text-emerald-200 animate-pulse z-20">🎙️ KILAB Yetkili Ses Kanalı Aktif</div>` : ''}
           ${me && (r.mutedUsers || []).includes(me.id) ? `<div class="mx-3 mt-1.5 shrink-0 bg-rose-500/25 border border-rose-400/50 rounded-xl px-3 py-1.5 text-[11px] font-bold text-rose-200 z-20">🔇 Bu yayında susturuldun.</div>` : ''}
 
           <!-- Smule Cosmic Stage (Mic 1 + Mic 2 Avatars + Right Floating Pills) -->
@@ -4703,10 +4739,12 @@
     }
 
     function openVoiceRoom(vid) {
+      closePerformancePlayerCompletely();
       AudioEngine.applyEffect('flat');
       const v = state.voiceRooms.find(x => x.id === vid), me = getCurrentUser();
       if (!me) { showToast('Sesli odalara girmek için kayıt olmalısın!', 'error'); openAuthModal('signup'); return; }
       if (!v) return;
+      if (isBlocked(v.ownerId)) { showToast('🚫 Engelleme nedeniyle bu sesli odaya katılamazsınız.', 'error'); return; }
       if (me && (v.bannedUsers || []).includes(me.id)) {
         openModal('<div class="p-6 text-center space-y-3"><div class="text-3xl">🚫</div><h3 class="text-base font-black text-rose-400">Sohbet odasından engellendiniz</h3><p class="text-xs text-slate-300">Bu sohbet odasına girişiniz engellenmiştir.</p><button onclick="closeModal();" class="px-5 py-2 rounded-xl orange-btn text-xs font-bold text-white">Tamam</button></div>');
         return;
@@ -5325,6 +5363,10 @@
                   `}
                 </div>
               </div>
+              ${user.banned && (!user.banExpiresAt || user.banExpiresAt > Date.now()) ? (() => {
+                const remDays = user.banExpiresAt ? Math.max(1, Math.ceil((user.banExpiresAt - Date.now()) / 86400000)) : 0;
+                return `<div class="mt-3 px-4 py-2.5 rounded-2xl bg-rose-500/20 border border-rose-500/50 text-rose-200 text-xs font-black flex items-center gap-2"><span>🚫</span><span>${remDays > 0 ? `Bu hesap ${remDays} gün ban aldı.` : 'Bu hesap süresiz ban aldı.'}${user.banReason ? ' (' + escapeHtml(user.banReason) + ')' : ''}</span></div>`;
+              })() : ''}
               <p class="text-sm text-slate-300 mt-3">${escapeHtml(user.bio)}</p>
               <div class="mt-3 flex flex-wrap items-center gap-2.5 text-xs">
                 <button onclick="openFollowListModal('${user.id}', 'followers')" class="px-3 py-1.5 rounded-full bg-kilab-surface border border-kilab-border text-slate-200 font-bold hover:border-orange-400">👥 ${(user.followers || []).length} Takipçi</button>
@@ -5348,7 +5390,7 @@
           ${profileSubTab === 'uploaded' ? `
             <div class="grid md:grid-cols-2 gap-4">
               ${uploadedSongs.map(sg => {
-                const songPerfs = state.performances.filter(p => p.songId === sg.id && !isBlocked(p.ownerId));
+                const songPerfs = state.performances.filter(p => p.songId === sg.id && !isPerfBlocked(p));
                 return `
                   <div class="glass rounded-2xl p-4 space-y-3 border border-kilab-border">
                     <div class="flex justify-between items-start gap-2">
@@ -5850,11 +5892,12 @@
       }
       updatePlayerUI();
     }
-    function stepPlayerTrack(dir) {
+    function stepPlayerTrack(dir, keepMinimized = false) {
       if (!activePlayerState || !activePlayerState.playlist.length) return;
       const idx = activePlayerState.playlist.indexOf(activePlayerState.pid);
       const nextIdx = (idx + dir + activePlayerState.playlist.length) % activePlayerState.playlist.length;
       openPerformancePlayerModal(activePlayerState.playlist[nextIdx], activePlayerState.playlist);
+      if (keepMinimized) minimizePerformancePlayer();
     }
     function updatePlayerUI() {
       if (!activePlayerState) return;
@@ -5890,7 +5933,7 @@
       const song = getSong(p.songId);
       const dur = getPerformancePlaybackDuration(p, song);
       const me = getCurrentUser();
-      const visibleList = (Array.isArray(playlistIds) && playlistIds.length) ? playlistIds : state.performances.filter(x => !isBlocked(x.ownerId) && (!x.isPrivate || (me && (x.ownerId === me.id || (x.partners||[]).includes(me.id) || (x.invitedUserIds||[]).includes(me.id))))).map(x => x.id);
+      const visibleList = (Array.isArray(playlistIds) && playlistIds.length) ? playlistIds : state.performances.filter(x => !isPerfBlocked(x) && (!x.isPrivate || (me && (x.ownerId === me.id || (x.partners||[]).includes(me.id) || (x.invitedUserIds||[]).includes(me.id))))).map(x => x.id);
       if (!visibleList.includes(p.id)) visibleList.unshift(p.id);
       const baseVocalOffset = (typeof p.latencyOffsetSec === 'number' ? p.latencyOffsetSec : 0.12) - (typeof p.recStartBackingTime === 'number' ? p.recStartBackingTime : 0) + (typeof p.userSyncOffsetSec === 'number' ? p.userSyncOffsetSec : 0);
       activePlayerState = { pid: p.id, songTitle: song.title, artist: song.artist || '', playlist: visibleList, duration: dur, currentTime: 0, isPlaying: true, vocalOffset: baseVocalOffset };
@@ -6044,27 +6087,31 @@
     }
     function renderKilabMiniPlayerBar() {
       let bar = document.getElementById('kilabMiniPlayerBar');
-      if (!activePlayerState) {
+      if (!activePlayerState || activeLiveRoomId || activeVoiceRoomId) {
         if (bar) bar.remove();
         return;
       }
       if (!bar) {
         bar = document.createElement('div');
         bar.id = 'kilabMiniPlayerBar';
-        bar.className = 'fixed bottom-16 lg:bottom-4 left-3 right-3 lg:left-64 lg:right-6 z-40 glass rounded-2xl px-3.5 py-2.5 border border-orange-500/40 shadow-2xl flex items-center justify-between gap-3';
+        bar.className = 'fixed bottom-[68px] lg:bottom-4 left-2 right-2 lg:left-64 lg:right-6 z-[95] pointer-events-auto glass rounded-2xl px-3 py-2 border border-orange-500/50 shadow-2xl flex items-center justify-between gap-2';
         document.body.appendChild(bar);
       }
       bar.innerHTML = `
-        <button onclick="openPerformancePlayerModal('${activePlayerState.pid}', activePlayerState.playlist)" class="flex items-center gap-2.5 min-w-0 text-left flex-1">
+        <button type="button" onclick="openPerformancePlayerModal('${activePlayerState.pid}', activePlayerState.playlist)" class="flex items-center gap-2 min-w-0 text-left flex-1">
           <span class="w-8 h-8 rounded-xl orange-btn flex items-center justify-center text-sm shrink-0">🎵</span>
           <div class="min-w-0">
             <div class="text-xs font-black text-white truncate">${escapeHtml(activePlayerState.songTitle || 'Performans')}</div>
-            <div class="text-[10px] text-orange-300 truncate">${activePlayerState.isPlaying ? '▶ Çalıyor — Açmak için dokun' : '⏸ Duraklatıldı'}</div>
+            <div class="text-[10px] text-orange-300 truncate">${activePlayerState.isPlaying ? '▶ Çalıyor — Aç' : '⏸ Duraklatıldı'}</div>
           </div>
         </button>
-        <div class="flex items-center gap-1.5 shrink-0">
-          <button onclick="togglePlayerPlayPause(); renderKilabMiniPlayerBar();" class="px-3 py-1.5 rounded-full orange-btn text-xs font-black text-white">${activePlayerState.isPlaying ? '⏸' : '▶'}</button>
-          <button onclick="closePerformancePlayerCompletely()" class="w-8 h-8 rounded-full bg-rose-600/80 hover:bg-rose-600 text-xs font-black text-white flex items-center justify-center" title="Tamamen Kapat">✕</button>
+        <div class="flex items-center gap-1 shrink-0">
+          <button type="button" onclick="event.stopPropagation(); stepPlayerTrack(-1, true)" class="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-black text-white flex items-center justify-center" title="Önceki Kayıt">⏮</button>
+          <button type="button" onclick="event.stopPropagation(); seekPlayerTo((activePlayerState?activePlayerState.currentTime:0)-10)" class="hidden sm:flex px-2 h-7 rounded-full bg-white/10 hover:bg-white/20 text-[10px] font-bold text-white items-center justify-center">-10s</button>
+          <button type="button" onclick="event.stopPropagation(); togglePlayerPlayPause(); renderKilabMiniPlayerBar();" class="px-2.5 h-7 rounded-full orange-btn text-xs font-black text-white flex items-center justify-center">${activePlayerState.isPlaying ? '⏸' : '▶'}</button>
+          <button type="button" onclick="event.stopPropagation(); seekPlayerTo((activePlayerState?activePlayerState.currentTime:0)+10)" class="hidden sm:flex px-2 h-7 rounded-full bg-white/10 hover:bg-white/20 text-[10px] font-bold text-white items-center justify-center">+10s</button>
+          <button type="button" onclick="event.stopPropagation(); stepPlayerTrack(1, true)" class="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-black text-white flex items-center justify-center" title="Sonraki Kayıt">⏭</button>
+          <button type="button" onclick="event.stopPropagation(); closePerformancePlayerCompletely()" class="w-7 h-7 rounded-full bg-rose-600/90 hover:bg-rose-600 text-xs font-black text-white flex items-center justify-center" title="Durdur ve Kapat">✕</button>
         </div>
       `;
     }
@@ -6222,7 +6269,15 @@
         });
       }
       t.giftsReceived = (t.giftsReceived || 0) + 1;
-      pushNotification(t.id, `${me.displayName} sana ${g.icon} ${g.name} hediye gönderdi!`, g.icon || '🎁', pid ? 'feed' : 'profile', pid || null);
+      state.notifications = state.notifications || [];
+      state.notifications.unshift({
+        id: 'ng_' + Date.now() + '_' + Math.random().toString(36).slice(2,5),
+        toUserId: t.id, fromUserId: me.id, giftId: gid,
+        giftContext: rid ? 'Canlı Yayın' : (vid ? 'Sesli Oda' : (pid ? 'Kayıt' : 'Profil')),
+        text: `${me.displayName} sana ${g.icon} ${g.name} hediye gönderdi!`,
+        icon: g.icon || '🎁', targetTab: 'notifications', perfId: pid || null,
+        read: false, time: formatExactTimeTR(Date.now()), createdAt: Date.now()
+      });
       t.receivedGifts = t.receivedGifts || {};
       t.receivedGifts[gid] = (t.receivedGifts[gid] || 0) + 1;
       if (rid) { t.liveGifts = (t.liveGifts || 0) + 1; t.liveGiftCounts = t.liveGiftCounts || {}; t.liveGiftCounts[gid] = (t.liveGiftCounts[gid] || 0) + 1; }
@@ -6293,6 +6348,22 @@
       openModal(`<div class="space-y-3"><div class="flex justify-between items-center"><h3 class="font-black">🎒 Hediye Çantam</h3><button onclick="closeModal()"><i data-lucide="x" class="w-5 h-5"></i></button></div><div class="space-y-2 max-h-64 overflow-y-auto">${rows || '<p class="text-xs text-slate-400 text-center py-4">Çantanda henüz hediye yok. Mağazadan Coin ile hediye ekleyebilirsin.</p>'}</div><button onclick="closeModal(); switchTab('shop');" class="w-full py-2.5 rounded-xl orange-btn text-xs font-bold text-white">🎁 Hediye Mağazasına Git</button></div>`);
       lucide.createIcons();
     }
+    function openGiftDetailModal(fromId, giftId, timeStr, ctxLbl = 'Profil') {
+      const su = getUser(fromId);
+      const sg = GIFT_CATALOG.find(x => x.id === giftId) || { icon: '🎁', name: giftId || 'Hediye' };
+      openModal(`
+        <div class="space-y-4 text-center">
+          <div class="flex justify-between items-center"><h3 class="font-black text-base">🎁 Gelen Hediye Detayı</h3><button onclick="closeModal()" class="p-1.5 rounded-full hover:bg-white/10"><i data-lucide="x" class="w-5 h-5"></i></button></div>
+          <div class="bg-kilab-surface border border-amber-400/30 rounded-2xl p-5 space-y-2">
+            <div class="text-5xl">${sg.icon}</div>
+            <div class="text-lg font-black text-amber-300">${escapeHtml(sg.name)}</div>
+            <div class="text-xs text-slate-300">Gönderen: <button onclick="closeModal(); viewUserProfile('${su.id}')" class="font-bold text-orange-300 hover:underline">${escapeHtml(su.displayName)} (@${escapeHtml(su.username)})</button></div>
+            <div class="text-[11px] text-slate-400">Tarih / Saat: <strong class="text-slate-200">${escapeHtml(timeStr || 'Bilinmiyor')}</strong> • Yer: <strong class="text-slate-200">${escapeHtml(ctxLbl)}</strong></div>
+          </div>
+        </div>
+      `);
+      lucide.createIcons();
+    }
     function openGiftListModal(kind, id) {
       let counts = {}, title = 'Gelen Hediyeler', senderRows = '';
       const renderHistoryRows = (hist) => {
@@ -6300,7 +6371,7 @@
         return `<div class="pt-2 border-t border-white/10 space-y-1.5"><div class="text-[11px] font-bold text-slate-400">Gönderenler &amp; Zaman</div>${hist.slice(0, 60).map(s => {
           const su = getUser(s.fromId);
           const sg = GIFT_CATALOG.find(x => x.id === s.giftId) || { icon: '🎁', name: s.giftId };
-          return `<div class="flex justify-between items-center gap-2 bg-kilab-surface px-3 py-2 rounded-xl text-xs"><button onclick="closeModal(); viewUserProfile('${su.id}')" class="text-left hover:underline font-bold truncate">${escapeHtml(su.displayName)} <span class="text-slate-400 font-normal">@${escapeHtml(su.username)}</span></button><span class="shrink-0">${sg.icon} ${escapeHtml(sg.name)} <span class="text-[10px] text-slate-400 ml-1">${escapeHtml(s.time || '')}</span></span></div>`;
+          const ctxLbl = s.context === 'live' ? 'Canlı Yayın' : (s.context === 'voice' ? 'Sesli Oda' : (s.context === 'perf' ? 'Kayıt' : 'Profil')); return `<div onclick="openGiftDetailModal('${su.id}','${sg.id}','${escapeHtml(s.time || '')}','${ctxLbl}')" class="cursor-pointer flex justify-between items-center gap-2 bg-kilab-surface hover:border hover:border-amber-400/40 px-3 py-2 rounded-xl text-xs"><button type="button" onclick="event.stopPropagation(); closeModal(); viewUserProfile('${su.id}')" class="text-left hover:underline font-bold truncate">${escapeHtml(su.displayName)} <span class="text-slate-400 font-normal">@${escapeHtml(su.username)}</span></button><span class="shrink-0">${sg.icon} ${escapeHtml(sg.name)} <span class="text-[10px] text-slate-400 ml-1">${escapeHtml(s.time || '')}</span></span></div>`;
         }).join('')}</div>`;
       };
       if (kind === 'user') { const u = getUser(id); counts = u.receivedGifts || {}; title = `${u.displayName} — Tüm Gelen Hediyeler (${u.giftsReceived || 0})`; senderRows = renderHistoryRows(u.giftHistory || []); }
@@ -6365,6 +6436,21 @@
         inp.focus();
       }
     }
+    function deletePerfComment(pid, cmId) {
+      const me = getCurrentUser(); if (!me) return;
+      const p = state.performances.find(x => x.id === pid); if (!p) return;
+      const target = (p.comments || []).find(c => c.id === cmId);
+      if (!target) return;
+      const canDel = target.userId === me.id || p.ownerId === me.id || (p.partners || []).includes(me.id) || hasSitePerm(me, 'canDeletePerfs');
+      if (!canDel) { showToast('Bu yorumu silme yetkin yok.', 'error'); return; }
+      p.deletedCommentIds = Array.from(new Set([...(p.deletedCommentIds || []), cmId]));
+      p.comments = (p.comments || []).filter(c => c.id !== cmId);
+      if (location.protocol.startsWith('http')) {
+        fetch('/api/performances/comment/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ perfId: pid, commentId: cmId, userId: me.id }) }).catch(() => saveState());
+      } else saveState();
+      showToast('Yorum silindi.', 'info');
+      openCommentModal(pid);
+    }
     function submitPerfComment(pid) {
       const me = getCurrentUser(), inp = document.getElementById('cIn'), v = inp ? inp.value.trim() : '';
       if (!me) { openAuthModal('login'); return; }
@@ -6413,7 +6499,10 @@
                   <div class="flex-1 min-w-0">
                     <div class="flex items-center justify-between gap-2">
                       <div class="flex items-center gap-1 flex-wrap text-xs"><strong class="text-slate-100">${displayNameHtml(cu)}</strong>${renderBadges(cu)}<span class="text-[10px] text-slate-400">@${escapeHtml(cu.username)}</span></div>
-                      <span class="text-[10px] text-slate-400 shrink-0">${escapeHtml(c.time || 'Az önce')}</span>
+                      <div class="flex items-center gap-1.5 shrink-0">
+                        <span class="text-[10px] text-slate-400">${escapeHtml(c.createdAt ? formatExactTimeTR(c.createdAt) : (c.time && c.time !== 'Şimdi' && c.time !== 'Az önce' ? c.time : ''))}</span>
+                        ${(() => { const meC = getCurrentUser(); const canDelC = meC && (c.userId === meC.id || p.ownerId === meC.id || (p.partners || []).includes(meC.id) || hasSitePerm(meC, 'canDeletePerfs')); return canDelC ? `<button type="button" onclick="event.stopPropagation(); deletePerfComment('${pid}', '${c.id}')" class="px-1.5 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/40 text-rose-300 text-[10px] font-bold" title="Yorumu Sil">🗑️</button>` : ''; })()}
+                      </div>
                     </div>
                     <div class="text-xs text-slate-200 mt-1 break-words">${formatCommentText(c.text)}</div>
                     <div class="text-[10px] text-orange-300 font-bold mt-1">↩️ Yanıtla</div>
@@ -6540,7 +6629,7 @@
       const m = getCurrentUser(); if (!m) return;
       const myPriv = !m.privacy || m.privacy.showProfileViews !== false;
       const now = Date.now();
-      const views = (state.profileViews || []).filter(v => v.targetId === m.id && now - v.viewedAt < 30 * 86400000);
+      const views = (state.profileViews || []).filter(v => v.targetId === m.id && now - v.viewedAt < 30 * 86400000).sort((a, b) => (b.viewedAt || 0) - (a.viewedAt || 0));
       const visibleViews = myPriv ? views : [];
       openModal(`
         <div class="space-y-3">
@@ -6551,7 +6640,7 @@
                 const vu = getUser(v.viewerId);
                 return `<div class="flex justify-between items-center bg-kilab-surface p-2.5 rounded-xl text-xs">
                   <button onclick="viewUserProfile('${vu.id}')" class="flex items-center gap-2 font-bold hover:underline">${avatarHtml(vu, 'w-7 h-7 text-[10px]')}<span>${escapeHtml(vu.displayName)} (@${escapeHtml(vu.username)})</span></button>
-                  <span class="text-slate-400 text-[10px]">${new Date(v.viewedAt).toLocaleString('tr-TR')}</span>
+                  <span class="text-slate-400 text-[10px]">${new Date(v.viewedAt).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
                 </div>`;
               }).join('') : '<p class="text-xs text-slate-400 py-4 text-center">Son 30 günde profiline bakan henüz yok.</p>'}
             </div>
@@ -6640,8 +6729,25 @@
       `);
       lucide.createIcons();
     }
+    function blockUser(uid) {
+      const m = getCurrentUser(); if (!m || !uid || m.id === uid) return;
+      m.blockedUsers = Array.from(new Set([...(m.blockedUsers || []), uid]));
+      m.following = (m.following || []).filter(x => x !== uid);
+      m.followers = (m.followers || []).filter(x => x !== uid);
+      const t = state.users.find(x => x.id === uid);
+      if (t) {
+        t.followers = (t.followers || []).filter(x => x !== m.id);
+        t.following = (t.following || []).filter(x => x !== m.id);
+      }
+      if (location.protocol.startsWith('http')) {
+        fetch('/api/users/block', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId: m.id, targetId: uid }) }).catch(() => saveState());
+      } else saveState();
+      closeModal();
+      showToast('Kullanıcı engellendi ve takipten düşüldü.', 'info');
+      renderApp();
+    }
     function openUserActionsModal(uid) {
-      openModal(`<div class="space-y-3"><h3 class="font-black">${escapeHtml(getUser(uid).displayName)}</h3><p class="text-[11px] text-slate-400">Engellediğinde bu kişiye dair profil, yayın, oda ve yorumları görmezsin; ancak birlikte yaptığınız düet kayıtları otomatik silinmez.</p><button onclick="const m=getCurrentUser(); if(m&&!m.blockedUsers.includes('${uid}')) m.blockedUsers.push('${uid}'); saveState(); closeModal(); showToast('Kullanıcı engellendi — Ortak düetler korundu','info'); renderApp();" class="w-full py-2.5 rounded-xl bg-rose-500/20 text-rose-300 text-xs font-bold">🚫 Profili Engelle</button><button onclick="openReportTargetModal('Kullanıcı', '${uid}')" class="w-full py-2.5 rounded-xl bg-kilab-surface border border-kilab-border text-xs font-bold">🚩 Şikayet Et</button></div>`);
+      openModal(`<div class="space-y-3"><h3 class="font-black">${escapeHtml(getUser(uid).displayName)}</h3><p class="text-[11px] text-slate-400">Engellediğinde otomatik olarak takipten düşersiniz; birbirinizin profilini, kayıtlarını, canlı yayınlarını ve sesli odalarını göremez ve katılamazsınız.</p><button onclick="blockUser('${uid}')" class="w-full py-2.5 rounded-xl bg-rose-500/20 text-rose-300 text-xs font-bold">🚫 Profili Engelle</button><button onclick="openReportTargetModal('Kullanıcı', '${uid}')" class="w-full py-2.5 rounded-xl bg-kilab-surface border border-kilab-border text-xs font-bold">🚩 Şikayet Et</button></div>`);
     }
     async function sendReportFollowUp(rid) {
       const inp = document.getElementById('repUsr_' + rid);

@@ -1631,6 +1631,18 @@ app.post('/api/state', async (req, res) => {
       return merged;
     }).filter(Boolean);
     incoming.deletedUserIds = Array.from(delUserSet).slice(-1000);
+        // Preserve soft-deleted performances for Admin Panel view
+        const prevDelPerfs = Array.isArray(sharedState.deletedPerformances) ? sharedState.deletedPerformances : [];
+        const incDelPerfs = Array.isArray(incoming.deletedPerformances) ? incoming.deletedPerformances : [];
+        const dpMap = new Map();
+        [...prevDelPerfs, ...incDelPerfs].forEach(dp => { if (dp && dp.id) dpMap.set(dp.id, dp); });
+        incoming.deletedPerformances = Array.from(dpMap.values()).slice(-500);
+        // Preserve accepted message request state across clients
+        const prevMsgStatus = new Map();
+        (sharedState.messages || []).forEach(m => { if (m && m.id && m.requestStatus === 'accepted') prevMsgStatus.set(m.id, true); });
+        if (Array.isArray(incoming.messages)) {
+          incoming.messages.forEach(m => { if (m && m.id && prevMsgStatus.get(m.id)) m.requestStatus = 'accepted'; });
+        }
     if (!fromAdmin) {
       for (const prevU of sharedState.users) {
         if (!incomingIds.has(prevU.id)) incoming.users.push(prevU);

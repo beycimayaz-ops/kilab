@@ -32,12 +32,54 @@
     };
   </script>
   <style>
-    body { font-family: 'Inter', sans-serif; background: #09090b; color: #e2e8f0; overflow-x: hidden; }
-    .glass { background: rgba(17, 17, 21, 0.88); backdrop-filter: blur(18px); border: 1px solid rgba(203, 213, 225, 0.12); }
-    .orange-btn { background: linear-gradient(135deg, #ea580c 0%, #f97316 50%, #2a3330 100%); border: 1px solid rgba(203,213,225,0.28); box-shadow: 0 4px 20px rgba(249, 115, 22, 0.35); }
-    .orange-btn:hover { filter: brightness(1.15); transform: translateY(-1px); }
-    .silver-btn { background: linear-gradient(135deg, #cbd5e1 0%, #94a3b8 100%); color: #09090b; font-weight: 800; }
-    .silver-btn:hover { filter: brightness(1.06); }
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #07070b;
+      background-image:
+        radial-gradient(ellipse 80% 50% at 12% -5%, rgba(249, 115, 22, 0.16), transparent 60%),
+        radial-gradient(ellipse 70% 45% at 92% 8%, rgba(168, 85, 247, 0.14), transparent 55%),
+        radial-gradient(ellipse 65% 45% at 50% 100%, rgba(14, 165, 233, 0.10), transparent 60%);
+      background-attachment: fixed;
+      color: #f1f5f9;
+      overflow-x: hidden;
+    }
+    .glass {
+      background: linear-gradient(155deg, rgba(24, 24, 34, 0.82) 0%, rgba(13, 13, 19, 0.90) 100%);
+      backdrop-filter: blur(22px);
+      -webkit-backdrop-filter: blur(22px);
+      border: 1px solid rgba(226, 232, 240, 0.13);
+      box-shadow: 0 10px 32px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      transition: border-color 0.25s ease, box-shadow 0.25s ease, transform 0.22s ease;
+    }
+    .glass:hover {
+      border-color: rgba(249, 115, 22, 0.28);
+      box-shadow: 0 14px 38px rgba(0, 0, 0, 0.52), 0 0 22px rgba(249, 115, 22, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    }
+    .orange-btn {
+      background: linear-gradient(135deg, #ea580c 0%, #f97316 52%, #fb923c 100%);
+      border: 1px solid rgba(255, 237, 213, 0.34);
+      box-shadow: 0 6px 22px rgba(249, 115, 22, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+      transition: filter 0.2s ease, transform 0.18s ease, box-shadow 0.2s ease;
+    }
+    .orange-btn:hover {
+      filter: brightness(1.12);
+      transform: translateY(-1.5px);
+      box-shadow: 0 10px 28px rgba(249, 115, 22, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+    }
+    .silver-btn {
+      background: linear-gradient(135deg, #f1f5f9 0%, #cbd5e1 60%, #94a3b8 100%);
+      color: #09090b;
+      font-weight: 800;
+      box-shadow: 0 4px 16px rgba(148, 163, 184, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+      transition: filter 0.2s ease, transform 0.18s ease;
+    }
+    .silver-btn:hover { filter: brightness(1.07); transform: translateY(-1px); }
+    input:focus, textarea:focus, select:focus {
+      outline: none;
+      border-color: rgba(249, 115, 22, 0.65) !important;
+      box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.16);
+    }
+    header, nav { backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); }
     .lyric-active { color: #fdba74; text-shadow: 0 0 18px rgba(249, 115, 22, 0.55); transform: scale(1.04); }
     .scrollbar-thin::-webkit-scrollbar { width: 6px; height: 6px; }
     .scrollbar-thin::-webkit-scrollbar-track { background: #111115; }
@@ -3530,6 +3572,19 @@
     }
 
     function updateStudioPostChainParams() {
+      const mv = typeof AudioEngine.micVolume === 'number' ? AudioEngine.micVolume : 1.0;
+      const musV = typeof AudioEngine.musicVolume === 'number' ? AudioEngine.musicVolume : 0.75;
+      const aud = document.getElementById('studioLocalPreviewAudio');
+      if (aud && !aud._kilabPostChainWired) {
+        try { aud.volume = Math.max(0, Math.min(1, mv / 1.45)); } catch (e) {}
+      }
+      const ba = document.getElementById('kilabBackingAudio');
+      if (ba) {
+        try { ba.volume = ba._kilabGainWired ? 1.0 : Math.max(0, Math.min(1, musV)); } catch (e) {}
+      }
+      if (AudioEngine.ctx && AudioEngine.musicGain) {
+        try { AudioEngine.musicGain.gain.setTargetAtTime(Math.max(0, Math.min(1.5, musV)), AudioEngine.ctx.currentTime, 0.02); } catch (e) {}
+      }
       const chain = window._studioPostChain;
       const ctx = AudioEngine.ctx;
       if (!chain || !ctx) return;
@@ -3545,7 +3600,7 @@
         chain.wet.gain.setTargetAtTime(d * 0.75, t, 0.03);
         chain.delay.delayTime.setTargetAtTime(0.08 + d * 0.35, t, 0.03);
         chain.delayFb.gain.setTargetAtTime(Math.min(0.6, d * 0.55), t, 0.03);
-        chain.outGain.gain.setTargetAtTime(Math.max(0, Math.min(2.0, AudioEngine.micVolume || 1.45)), t, 0.03);
+        chain.outGain.gain.setTargetAtTime(Math.max(0, Math.min(2.0, mv)), t, 0.02);
       } catch (e) {}
     }
 
@@ -3589,7 +3644,8 @@
       if (ctx.state === 'suspended') ctx.resume().catch(() => {});
       const _isIOSPost = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
       if (_isIOSPost) {
-        aud.volume = Math.max(0, Math.min(1, (AudioEngine.micVolume || 1.45) / 1.45));
+        const mvIos = typeof AudioEngine.micVolume === 'number' ? AudioEngine.micVolume : 1.0;
+        aud.volume = Math.max(0, Math.min(1, mvIos / 1.45));
       } else if (!aud._kilabPostChainWired) {
         try {
           const src = ctx.createMediaElementSource(aud);
@@ -3615,25 +3671,42 @@
         } catch (e) {}
       }
       updateStudioPostChainParams();
-      const offset = (studioState.latencyOffsetSec || 0.12) - (studioState.recStartBackingTime || 0) + (studioState.userSyncOffsetSec || 0);
-      aud.currentTime = Math.min(offset, Math.max(0, (aud.duration || 1) - 0.1));
-      if (AudioEngine.resolveBackingUrl(studioState.song)) AudioEngine.startBackingTrack(studioState.song, 0);
-      syncStudioPartnerVocals('play', 0);
-      aud.play().catch(() => {});
+      const offset = -(studioState.recStartBackingTime || 0) + (studioState.userSyncOffsetSec || 0);
+      const startLockedPreview = () => {
+        if (!window._studioPostPreviewPlaying) return;
+        const baNow = document.getElementById('kilabBackingAudio');
+        const bTime = (baNow && isFinite(baNow.currentTime)) ? baNow.currentTime : 0;
+        try { if (isFinite(aud.duration)) aud.currentTime = Math.max(0, Math.min(bTime + offset, Math.max(0, aud.duration - 0.05))); } catch (e) {}
+        syncStudioPartnerVocals('play', bTime);
+        aud.play().catch(() => {});
+      };
       window._studioPostPreviewPlaying = true;
       const btn = document.getElementById('studioPostPreviewBtn');
       if (btn) btn.textContent = '⏹ Önizlemeyi Durdur';
       aud.onended = () => stopStudioPostMixPreview();
+      if (AudioEngine.resolveBackingUrl(studioState.song)) {
+        AudioEngine.startBackingTrack(studioState.song, 0);
+        const baEl = document.getElementById('kilabBackingAudio');
+        if (baEl && !baEl.paused && baEl.readyState >= 3) {
+          startLockedPreview();
+        } else if (baEl) {
+          baEl.addEventListener('playing', startLockedPreview, { once: true });
+        } else {
+          startLockedPreview();
+        }
+      } else {
+        startLockedPreview();
+      }
       window._studioPostSyncTimer = setInterval(() => {
         if (!window._studioPostPreviewPlaying) return;
         const ba = document.getElementById('kilabBackingAudio');
         if (ba && !ba.paused && isFinite(ba.currentTime) && !aud.paused && isFinite(aud.duration)) {
-          const target = Math.min(ba.currentTime + offset, Math.max(0, aud.duration - 0.05));
+          const target = Math.max(0, Math.min(ba.currentTime + offset, Math.max(0, aud.duration - 0.05)));
           if (Math.abs(aud.currentTime - target) > 0.07) {
             try { aud.currentTime = target; } catch (e) {}
           }
         }
-      }, 150);
+      }, 120);
     }
 
     function downloadStudioLocalPreview(kind = 'vocal') {
@@ -4005,7 +4078,7 @@
         studioState.targetPerf.partners.push(me.id);
         if (vocalUrl) {
           studioState.targetPerf.partnerVocals = studioState.targetPerf.partnerVocals || [];
-          studioState.targetPerf.partnerVocals.push({ userId: me.id, vocalUrl, segments: studioState.vocalSegments || [], latencyOffsetSec: studioState.latencyOffsetSec || 0.09, recStartBackingTime: studioState.recStartBackingTime || 0, vocalVolume: AudioEngine.micVolume, effect: studioState.effect, reverbLevel: AudioEngine.reverbPct, delayLevel: AudioEngine.delayPct });
+          studioState.targetPerf.partnerVocals.push({ userId: me.id, vocalUrl, segments: studioState.vocalSegments || [], latencyOffsetSec: typeof studioState.latencyOffsetSec === 'number' ? studioState.latencyOffsetSec : 0, recStartBackingTime: studioState.recStartBackingTime || 0, userSyncOffsetSec: studioState.userSyncOffsetSec || 0, vocalVolume: AudioEngine.micVolume, effect: studioState.effect, reverbLevel: AudioEngine.reverbPct, delayLevel: AudioEngine.delayPct });
         }
         pushNotification(studioState.targetPerf.ownerId, `${me.displayName} grup düetine katıldı!`, '🎤', 'duets', studioState.targetPerf.id);
         pushActivity(me.id, 'duet', `${studioState.song.title} grup düetine katıldı`, studioState.targetPerf.id, studioState.song.id);
@@ -4019,10 +4092,10 @@
           sourceOpenDuetId: studioState.targetPerf.id,
           ownerId: studioState.targetPerf.ownerId, partners: [me.id], isPrivate: false, invitedUserIds: [],
           effect: studioState.effect, reverbLevel: AudioEngine.reverbPct, delayLevel: AudioEngine.delayPct,
-          vocalVolume: AudioEngine.micVolume, musicVolume: AudioEngine.musicVolume, latencyOffsetSec: studioState.targetPerf.latencyOffsetSec || 0.09, recStartBackingTime: studioState.targetPerf.recStartBackingTime || 0,
+          vocalVolume: AudioEngine.micVolume, musicVolume: AudioEngine.musicVolume, latencyOffsetSec: typeof studioState.targetPerf.latencyOffsetSec === 'number' ? studioState.targetPerf.latencyOffsetSec : 0, recStartBackingTime: studioState.targetPerf.recStartBackingTime || 0, userSyncOffsetSec: studioState.targetPerf.userSyncOffsetSec || 0,
           vocalSegments: studioState.vocalSegments || [], duetPart: studioState.duetPart || '2',
           vocalUrl: studioState.targetPerf.vocalUrl || null,
-          partnerVocals: vocalUrl ? [{ userId: me.id, vocalUrl, segments: studioState.vocalSegments || [], latencyOffsetSec: studioState.latencyOffsetSec || 0.09, recStartBackingTime: studioState.recStartBackingTime || 0, vocalVolume: AudioEngine.micVolume }] : [],
+          partnerVocals: vocalUrl ? [{ userId: me.id, vocalUrl, segments: studioState.vocalSegments || [], latencyOffsetSec: typeof studioState.latencyOffsetSec === 'number' ? studioState.latencyOffsetSec : 0, recStartBackingTime: studioState.recStartBackingTime || 0, userSyncOffsetSec: studioState.userSyncOffsetSec || 0, vocalVolume: AudioEngine.micVolume }] : [],
           duration: fullDur, recordedDuration: duetDur,
           caption: cap, createdAtMs: Date.now(), createdAt: formatExactTimeTR(Date.now()), listens: 1, likes: [], favorites: [], gifts: 0, comments: []
         };
@@ -4036,7 +4109,7 @@
         id: 'p' + Date.now(), songId: studioState.song.id, mode: studioState.mode,
         ownerId: me.id, partners: [], isPrivate, invitedUserIds: [],
         effect: studioState.effect, reverbLevel: AudioEngine.reverbPct, delayLevel: AudioEngine.delayPct,
-        vocalVolume: AudioEngine.micVolume, musicVolume: AudioEngine.musicVolume, latencyOffsetSec: studioState.latencyOffsetSec || 0.12, recStartBackingTime: studioState.recStartBackingTime || 0, userSyncOffsetSec: studioState.userSyncOffsetSec || 0,
+        vocalVolume: AudioEngine.micVolume, musicVolume: AudioEngine.musicVolume, latencyOffsetSec: typeof studioState.latencyOffsetSec === 'number' ? studioState.latencyOffsetSec : 0, recStartBackingTime: studioState.recStartBackingTime || 0, userSyncOffsetSec: studioState.userSyncOffsetSec || 0,
         vocalSegments: studioState.vocalSegments || [], duetPart: studioState.duetPart || '1',
         vocalUrl, duration: fullDur, recordedDuration: recDur,
         caption: cap, createdAtMs: Date.now(), createdAt: formatExactTimeTR(Date.now()), listens: 1, likes: [], favorites: [], gifts: 0, comments: []
@@ -5574,9 +5647,13 @@
           const mySongs = meUp ? (state.songs || []).filter(s => s.uploadedBy === meUp.id) : [];
           return `
             <div class="max-w-3xl mx-auto glass rounded-2xl p-6 space-y-3 mt-5">
-              <h2 class="text-base font-black">🎵 Yüklediğim Şarkılar (${mySongs.length})</h2>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h2 class="text-base font-black">🎵 Yüklediğim Şarkılar (${mySongs.length})</h2>
+                ${mySongs.length ? `<input id="uploadMySongsSearch" type="search" oninput="const q=this.value.trim().toLocaleLowerCase('tr-TR'); document.querySelectorAll('#uploadMySongsList .my-song-row').forEach(r=>{ const hay=(r.dataset.search||''); r.style.display=!q||hay.includes(q)?'':'none'; });" placeholder="🔍 Şarkı veya sanatçı ara..." class="bg-kilab-surface border border-kilab-border rounded-xl px-3 py-1.5 text-xs w-full sm:w-56"/>` : ''}
+              </div>
+              <div id="uploadMySongsList" class="space-y-2">
               ${mySongs.length ? mySongs.map(sg => `
-                <div class="flex flex-wrap items-center justify-between gap-2 bg-kilab-surface p-3 rounded-xl border border-kilab-border text-xs">
+                <div class="my-song-row flex flex-wrap items-center justify-between gap-2 bg-kilab-surface p-3 rounded-xl border border-kilab-border text-xs" data-search="${escapeHtml((sg.title + ' ' + sg.artist).toLocaleLowerCase('tr-TR'))}">
                   <div class="min-w-0">
                     <div class="font-bold truncate">${escapeHtml(sg.title)} — ${escapeHtml(sg.artist)}</div>
                     <div class="text-[10px] text-slate-400">${(sg.lyrics || []).length} satır söz • ${escapeHtml(sg.genre || 'Pop')}</div>
@@ -5587,6 +5664,7 @@
                   </div>
                 </div>
               `).join('') : '<p class="text-xs text-slate-400">Henüz yüklediğin bir altyapı yok.</p>'}
+              </div>
             </div>
           `;
         })()}
@@ -5750,9 +5828,19 @@
     let msgBoxMode = 'inbox';
     function acceptMsgRequest(fromUid) {
       const me = getCurrentUser(); if (!me) return;
-      state.messages.forEach(m => { if (m.from === fromUid && m.to === me.id && m.requestStatus === 'pending') m.requestStatus = 'accepted'; });
+      state.messages.forEach(m => {
+        const isPair = (m.from === fromUid && m.to === me.id) || (m.from === me.id && m.to === fromUid);
+        if (isPair) m.requestStatus = 'accepted';
+      });
       state.activeChatUserId = fromUid; msgBoxMode = 'inbox';
       saveState(); showToast('Mesaj isteği kabul edildi!', 'success'); renderApp();
+    }
+    function deleteDmConversation(otherId) {
+      const me = getCurrentUser(); if (!me || !otherId) return;
+      if (!confirm('Bu sohbeti silmek istediğine emin misin? Karşılıklı takipleşmiyorsanız yeniden mesaj atmak için istek gönderilmesi gerekir.')) return;
+      state.messages = (state.messages || []).filter(m => !((m.from === me.id && m.to === otherId) || (m.from === otherId && m.to === me.id)));
+      if (state.activeChatUserId === otherId) state.activeChatUserId = null;
+      saveState(); showToast('Sohbet silindi.', 'info'); renderApp();
     }
     function declineMsgRequest(fromUid) {
       const me = getCurrentUser(); if (!me) return;
@@ -5853,7 +5941,10 @@
                   ${avatarHtml(otherUser, 'w-8 h-8 text-xs')}
                   <div><div class="text-xs font-bold">${escapeHtml(otherUser.displayName)}</div><div class="text-[10px] text-slate-400">@${escapeHtml(otherUser.username)} • Profili Gör</div></div>
                 </button>
-                <button onclick="viewUserProfile('${otherUser.id}')" class="px-3 py-1 rounded-lg bg-kilab-surface border border-kilab-border text-[11px] font-bold hover:border-orange-400">👤 Profil</button>
+                <div class="flex items-center gap-1.5">
+                  <button onclick="viewUserProfile('${otherUser.id}')" class="px-3 py-1 rounded-lg bg-kilab-surface border border-kilab-border text-[11px] font-bold hover:border-orange-400">👤 Profil</button>
+                  <button onclick="deleteDmConversation('${otherUser.id}')" class="px-2.5 py-1 rounded-lg bg-rose-500/15 border border-rose-500/35 text-rose-300 text-[11px] font-bold hover:bg-rose-500/25" title="Sohbeti Sil">🗑️ Sil</button>
+                </div>
               </div>
             ` : ''}
             <div id="dmChatBox" class="flex-1 p-4 space-y-2 overflow-y-auto max-h-80">
@@ -6155,7 +6246,7 @@
       }
       (Array.isArray(p.partnerVocals) ? p.partnerVocals : []).forEach((pv, idx) => {
         if (!pv || !pv.vocalUrl) return;
-        const pvOffset = (typeof pv.latencyOffsetSec === 'number' ? pv.latencyOffsetSec : 0.12) - (typeof pv.recStartBackingTime === 'number' ? pv.recStartBackingTime : 0) + (typeof pv.userSyncOffsetSec === 'number' ? pv.userSyncOffsetSec : 0);
+        const pvOffset = -(typeof pv.recStartBackingTime === 'number' ? pv.recStartBackingTime : 0) + (typeof pv.userSyncOffsetSec === 'number' ? pv.userSyncOffsetSec : 0);
         const a = document.createElement('audio');
         a.id = 'kilabPartnerVocal_' + idx; a.className = 'kilab-partner-vocal'; a.playsInline = true; a.src = pv.vocalUrl;
         a.dataset.offset = String(pvOffset);
@@ -6829,6 +6920,11 @@
       const canDel = target.ownerId === m.id || (target.partners || []).includes(m.id) || hasSitePerm(m, 'canDeletePerfs');
       if (!canDel) { showToast('Bu kaydı silme yetkin yok.', 'error'); return; }
       state.deletedPerfIds = Array.from(new Set([...(state.deletedPerfIds || []), pid]));
+      state.deletedPerformances = Array.isArray(state.deletedPerformances) ? state.deletedPerformances : [];
+      if (!state.deletedPerformances.some(d => d && d.id === pid)) {
+        state.deletedPerformances.unshift({ ...target, deletedAt: Date.now(), deletedDateStr: formatExactTimeTR(Date.now()), deletedBy: m.id });
+        if (state.deletedPerformances.length > 500) state.deletedPerformances = state.deletedPerformances.slice(0, 500);
+      }
       state.performances = state.performances.filter(p => p.id !== pid);
       saveState(); showToast('Kayıt kalıcı olarak silindi.', 'info'); renderApp();
     }

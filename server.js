@@ -812,27 +812,35 @@ app.post('/api/admin/send-official-message', async (req, res) => {
   if (!sharedState || !text || !toUserId) {
     return res.status(400).json({ ok: false, error: 'Hedef kullanıcı ve mesaj metni gerekli.' });
   }
-  sharedState = ensureOfficialKilabAccount(sharedState);
-  const official = sharedState.users.find(u => (u.username || '').toLowerCase() === 'kilab');
-  if (!official) return res.status(404).json({ ok: false, error: 'Resmi @kilab hesabı bulunamadı.' });
-  sharedState.messages = sharedState.messages || [];
-  const msgObj = {
-    id: 'm_adm_' + Date.now(),
-    from: official.id,
-    to: toUserId,
-    text: String(text).trim(),
-    time: 'Şimdi',
-    createdAt: Date.now(),
-    read: false,
-    status: 'delivered',
-    requestStatus: 'accepted',
-    isAutoWelcome: false,
-    invitePerfId: null
+  const cleanText = String(text).trim();
+  const nowMs = Date.now();
+  sharedState.systemMessages = Array.isArray(sharedState.systemMessages) ? sharedState.systemMessages : [];
+  const sysObj = {
+    id: 'sys_msg_' + nowMs + '_' + Math.random().toString(36).slice(2, 5),
+    toUserId,
+    fromLabel: 'Resmi KILAB Sistem',
+    text: cleanText,
+    time: trNowStr(),
+    createdAt: nowMs,
+    read: false
   };
-  sharedState.messages.push(msgObj);
+  sharedState.systemMessages.unshift(sysObj);
+  if (sharedState.systemMessages.length > 1000) sharedState.systemMessages = sharedState.systemMessages.slice(0, 1000);
+  sharedState.notifications = Array.isArray(sharedState.notifications) ? sharedState.notifications : [];
+  sharedState.notifications.unshift({
+    id: 'n_sys_' + nowMs + '_' + Math.random().toString(36).slice(2, 5),
+    toUserId,
+    fromUserId: null,
+    text: 'Resmi KILAB Sistem: ' + cleanText.slice(0, 100),
+    icon: '🛡️',
+    targetTab: 'system_messages',
+    read: false,
+    time: trNowStr(),
+    createdAt: nowMs
+  });
   persistSharedState(sharedState);
-  broadcastEvent({ type: 'dm_received', message: msgObj });
-  res.json({ ok: true });
+  broadcastState();
+  res.json({ ok: true, systemMessage: sysObj });
 });
 
 // Anlık Mesaj & Sohbet (kayıp/gecikme olmadan atomik + WebSocket yayını)
@@ -967,15 +975,18 @@ app.post('/api/profile/view', async (req, res) => {
   const { targetId, viewerId } = req.body || {};
   if (!sharedState || !targetId || !viewerId || targetId === viewerId) return res.json({ ok: true });
   const viewerU = (sharedState.users || []).find(u => u.id === viewerId);
-  if (viewerU && Array.isArray(viewerU.siteInAppPerms) && viewerU.siteInAppPerms.includes('canStealthProfileView')) {
-    return res.json({ ok: true, stealth: true });
-  }
+  const vPermsObj = (viewerU && viewerU.sitePerms) ? viewerU.sitePerms : {};
+  const vPermsArr = (viewerU && Array.isArray(viewerU.siteInAppPerms)) ? viewerU.siteInAppPerms : [];
+  const isStealth = !!(vPermsObj.canStealthProfileView || vPermsArr.includes('canStealthProfileView'));
+  const isStealthFromLeader = !!(vPermsObj.canStealthFromLeader || vPermsArr.includes('canStealthFromLeader'));
   sharedState.profileViews = sharedState.profileViews || [];
   const nowMs = Date.now();
   const viewObj = {
     id: 'pv_' + nowMs + '_' + Math.random().toString(36).slice(2, 6),
     targetId,
     viewerId,
+    stealth: isStealth,
+    stealthFromLeader: isStealthFromLeader,
     viewedAt: nowMs,
     dateTimeStr: new Date(nowMs).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
   };
@@ -1359,6 +1370,24 @@ app.post('/api/performances/like', async (req, res) => {
     sharedState.activities = sharedState.activities || [];
     sharedState.activities.unshift({ id: 'act_' + Date.now() + '_' + Math.random().toString(36).slice(2,5), actorId: userId, type: 'like', text: `${owner ? owner.displayName : 'Bir kullanıcı'} kullanıcısının kaydını beğendi`, perfId: p.id, songId: p.songId, createdAt: Date.now(), time: trNowStr() });
     if (sharedState.activities.length > 250) sharedState.activities = sharedState.activities.slice(0, 250);
+    if (p.ownerId && p.ownerId !== userId) {
+      const liker = (sharedState.users || []).find(u => u.id === userId);
+      const song = (sharedState.songs || []).find(s => s.id === p.songId);
+      sharedState.notifications = Array.isArray(sharedState.notifications) ? sharedState.notifications : [];
+      sharedState.notifications.unshift({
+        id: 'n_like_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
+        toUserId: p.ownerId,
+        fromUserId: userId,
+        text: `${liker ? liker.displayName : 'Bir kullanıcı'} "${song ? song.title : 'kayıt'}" kaydını beğendi!`,
+        icon: '❤️',
+        targetTab: 'feed',
+        perfId: p.id,
+        read: false,
+        time: trNowStr(),
+        createdAt: Date.now()
+      });
+      if (sharedState.notifications.length > 500) sharedState.notifications = sharedState.notifications.slice(0, 500);
+    }
   }
   persistSharedState(sharedState);
   broadcastState();

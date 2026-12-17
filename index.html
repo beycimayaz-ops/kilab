@@ -743,6 +743,7 @@
       if (n.targetTab === 'messages') { switchTab('messages'); return; }
       if (n.targetTab === 'duets') { switchTab('duets'); return; }
       if (n.targetTab === 'feedback') { msgBoxMode = 'feedback'; switchTab('messages'); return; }
+      if (n.targetTab === 'system_messages') { state.activeChatUserId = '__KILAB_SYSTEM__'; msgBoxMode = 'inbox'; switchTab('messages'); return; }
       if (n.targetTab === 'profile' || n.fromUserId) {
         const targetUid = n.fromUserId || (getCurrentUser() && getCurrentUser().id);
         if (targetUid) { viewUserProfile(targetUid); return; }
@@ -2735,7 +2736,7 @@
     function renderFeed(container) {
       const me = getCurrentUser();
       const following = me ? (me.following || []) : [];
-      const feedActs = (state.activities || []).filter(a => !isBlocked(a.actorId) && (!me || following.includes(a.actorId) || a.actorId === me.id));
+      const feedActs = (state.activities || []).filter(a => !isBlocked(a.actorId) && (!me || (following.includes(a.actorId) && a.actorId !== me.id)));
       const visiblePerfs = state.performances.filter(p => !isPerfBlocked(p) && (!p.isPrivate || (me && (p.ownerId === me.id || p.invitedUserIds.includes(me.id) || p.partners.includes(me.id)))) && (!me || !following.length || following.includes(p.ownerId) || p.ownerId === me.id || (p.partners || []).some(pid => following.includes(pid))));
       container.innerHTML = `
         <div class="max-w-2xl mx-auto space-y-5">
@@ -5520,9 +5521,11 @@
     function viewUserProfile(uid) {
       const me = getCurrentUser();
       if (!me) { showToast('Kullanıcı profillerine bakmak için kayıt olmalısın!', 'error'); openAuthModal('signup'); return; }
-      if (uid && uid !== me.id && !hasSitePerm(me, 'canStealthProfileView')) {
+      if (uid && uid !== me.id) {
+        const isStealth = hasSitePerm(me, 'canStealthProfileView');
+        const isStealthFromLeader = hasSitePerm(me, 'canStealthFromLeader');
         state.profileViews = (state.profileViews || []).filter(v => Date.now() - v.viewedAt < 30 * 86400000);
-        state.profileViews.unshift({ id: 'pv_' + Date.now(), viewerId: me.id, targetId: uid, viewedAt: Date.now(), dateTimeStr: new Date().toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) });
+        state.profileViews.unshift({ id: 'pv_' + Date.now(), viewerId: me.id, targetId: uid, stealth: isStealth, stealthFromLeader: isStealthFromLeader, viewedAt: Date.now(), dateTimeStr: new Date().toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) });
         if (location.protocol.startsWith('http')) {
           fetch('/api/profile/view', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ targetId: uid, viewerId: me.id }) }).catch(() => saveState());
         } else saveState();
@@ -5944,13 +5947,28 @@
               </div>
             ` : `
               <div class="space-y-1">
+                ${(state.systemMessages || []).some(sm => sm.toUserId === me.id) ? `<button onclick="state.activeChatUserId='__KILAB_SYSTEM__'; renderApp();" class="w-full flex items-center gap-2 p-2.5 rounded-xl text-left ${state.activeChatUserId==='__KILAB_SYSTEM__'?'bg-sky-500/20 border border-sky-400/40':'bg-kilab-card border border-white/10'}"><span class="w-8 h-8 rounded-full bg-sky-950 border border-sky-300 flex items-center justify-center text-xs">🛡️</span><span class="text-xs font-bold truncate text-sky-200">Resmi KILAB Sistem</span></button>` : ''}
                 ${(state.reports || []).some(r => r.reporterId === me.id) ? `<button onclick="state.activeChatUserId='__KILAB_REPORTS__'; renderApp();" class="w-full flex items-center gap-2 p-2.5 rounded-xl text-left ${state.activeChatUserId==='__KILAB_REPORTS__'?'bg-orange-500/20 border border-orange-500/30':'bg-kilab-card border border-white/10'}"><span class="w-8 h-8 rounded-full bg-black border border-slate-300 flex items-center justify-center text-xs">🛡️</span><span class="text-xs font-bold truncate">KILAB Şikayet Sistemi</span></button>` : ''}
                 ${inboxContacts.length ? inboxContacts.map(c => `<button onclick="state.activeChatUserId='${c.id}'; renderApp();" class="w-full flex items-center gap-2 p-2.5 rounded-xl text-left ${c.id===activeId&&state.activeChatUserId!=='__KILAB_REPORTS__'?'bg-orange-500/20 border border-orange-500/30':''}">${avatarHtml(c,'w-8 h-8 text-xs')}<span class="text-xs font-bold truncate">${displayNameHtml(c)}</span></button>`).join('') : '<p class="text-xs text-slate-400 p-3">Sohbet için karşılıklı takipleşmelisin. Karşılıklı takip dışındakilere mesaj isteği atabilirsin.</p>'}
               </div>
             `}
           </div>
           <div class="md:col-span-2 flex flex-col">
-            ${state.activeChatUserId === '__KILAB_REPORTS__' ? `
+            ${state.activeChatUserId === '__KILAB_SYSTEM__' ? `
+              <div class="px-4 py-3 border-b border-kilab-border bg-sky-950/30 flex items-center gap-2">
+                <span class="w-8 h-8 rounded-full bg-sky-950 border border-sky-300 flex items-center justify-center text-xs">🛡️</span>
+                <div><div class="text-xs font-bold text-sky-200">Resmi KILAB Sistem</div><div class="text-[10px] text-slate-400">Platform yönetiminden gelen resmi sistem bildirimleri</div></div>
+              </div>
+              <div class="flex-1 p-4 space-y-2.5 overflow-y-auto max-h-96">
+                ${(state.systemMessages || []).filter(sm => sm.toUserId === me.id).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).map(sm => `
+                  <div class="bg-sky-950/40 border border-sky-400/30 rounded-xl p-3.5 text-xs space-y-1.5">
+                    <div class="flex justify-between items-center gap-2"><strong class="text-sky-300">🛡️ Resmi KILAB Sistem</strong><span class="text-[10px] text-slate-400">${escapeHtml(sm.time || '')}</span></div>
+                    <div class="text-slate-100 leading-relaxed whitespace-pre-wrap">${escapeHtml(sm.text || '')}</div>
+                  </div>
+                `).join('') || '<p class="text-xs text-slate-400 text-center py-8">Henüz sistem mesajı yok.</p>'}
+              </div>
+              <div class="p-3 border-t border-kilab-border bg-kilab-surface/60 text-center text-[11px] text-slate-400">Bu kanal tek yönlü resmi sistem bilgilendirme kanalıdır.</div>
+            ` : state.activeChatUserId === '__KILAB_REPORTS__' ? `
               <div class="px-4 py-3 border-b border-kilab-border bg-kilab-surface/40 flex items-center gap-2">
                 <span class="w-8 h-8 rounded-full bg-black border border-slate-300 flex items-center justify-center text-xs">🛡️</span>
                 <div><div class="text-xs font-bold">KILAB Şikayet Sistemi</div><div class="text-[10px] text-slate-400">Gönderdiğin feedback ve şikayetlerin durumu</div></div>
@@ -6038,7 +6056,7 @@
         const isKilabChat = tu && (tu.username || '').toLowerCase() === 'kilab' && !me.isOfficialAdminAccount;
         const hasManualFromKilab = !isKilabChat || thread.some(m => m.from === tu.id && !m.isAutoWelcome);
         if (!hasManualFromKilab) { showToast('Otomatik hoş geldin mesajına yanıt verilemez.', 'error'); return; }
-        const isAdminBypass = !!(me.isOfficialAdminAccount || me.activeTitle === 'Admin' || me.activeTitle === 'Lider Admin');
+        const isAdminBypass = !!(me.isOfficialAdminAccount || me.activeTitle === 'Admin' || me.activeTitle === 'Lider Admin' || hasSitePerm(me, 'canDirectMessageNoRequest'));
         const mutualOrAccepted = isAdminBypass || isMutualFollow(me, tu) || state.messages.some(m => ((m.from===me.id&&m.to===activeId)||(m.from===activeId&&m.to===me.id)) && m.requestStatus === 'accepted');
         const alreadyPendingSent = !mutualOrAccepted && state.messages.some(m => m.from === me.id && m.to === activeId && m.requestStatus === 'pending');
         if (alreadyPendingSent) { showToast('Karşılıklı takip yok: Mesaj isteğin kabul edilmeden yeni mesaj gönderemezsin.', 'error'); return; }
@@ -7032,7 +7050,8 @@
       const m = getCurrentUser(); if (!m) return;
       const myPriv = !m.privacy || m.privacy.showProfileViews !== false;
       const now = Date.now();
-      const views = (state.profileViews || []).filter(v => v.targetId === m.id && now - v.viewedAt < 30 * 86400000).sort((a, b) => (b.viewedAt || 0) - (a.viewedAt || 0));
+      const isLeaderMe = !!(m.isTeamLeader || m.activeTitle === 'Lider Admin' || m.isOfficialAdminAccount);
+      const views = (state.profileViews || []).filter(v => v.targetId === m.id && now - v.viewedAt < 30 * 86400000 && (!v.stealth || (isLeaderMe && !v.stealthFromLeader))).sort((a, b) => (b.viewedAt || 0) - (a.viewedAt || 0));
       const visibleViews = myPriv ? views : [];
       openModal(`
         <div class="space-y-3">

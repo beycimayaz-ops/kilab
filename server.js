@@ -410,7 +410,7 @@ function sanitizeStateForClient(st, viewerId) {
   return {
     ...st,
     users: (st.users || [])
-      .filter(u => u && !delSet.has(u.id) && (!u.frozenAt || (viewerId && u.id === viewerId)))
+      .filter(u => u && !u.deleted && !delSet.has(u.id) && (!u.frozenAt || (viewerId && u.id === viewerId)))
       .map(u => sanitizeUserForPublic(u, viewerId)),
     messages: viewerId
       ? (st.messages || []).filter(m => m.from === viewerId || m.to === viewerId)
@@ -615,6 +615,9 @@ app.post('/api/auth/login', rateLimit(20, 60000), async (req, res) => {
   if (!user) {
     return res.status(401).json({ ok: false, error: 'E-posta veya şifre hatalı!' });
   }
+  if (user.deleted || (sharedState.deletedUserIds || []).includes(user.id)) {
+    return res.status(403).json({ ok: false, error: 'Bu hesap silinmiştir. Tekrar giriş yapılamaz.' });
+  }
   if ((user.banned && (!user.banExpiresAt || user.banExpiresAt > Date.now())) || (user.bannedUntil && user.bannedUntil > Date.now())) {
     return res.status(403).json({ ok: false, error: 'Hesabınız yönetici tarafından engellenmiş.' });
   }
@@ -726,7 +729,33 @@ app.post('/api/auth/delete-account', async (req, res) => {
   const u = sharedState.users.find(x => x.id === userId);
   if (!u) return res.status(404).json({ ok: false, error: 'Kullanıcı bulunamadı.' });
   if (u.isOfficialAdminAccount) return res.status(403).json({ ok: false, error: 'Resmi hesap silinemez.' });
-  cleanupDeletedUserRefs(sharedState, userId);
+  u.deleted = true;
+  u.deletedBy = 'self';
+  u.deletedAt = Date.now();
+  u.deletedDateStr = trNowStr();
+  u.isOnline = false;
+  sharedState.deletedUserIds = Array.from(new Set([...(sharedState.deletedUserIds || []), userId])).slice(-1000);
+  (sharedState.liveRooms || []).forEach(r => { if (r.mic1UserId === userId) r.mic1UserId = null; if (r.mic2UserId === userId) r.mic2UserId = null; r.activeParticipants = (r.activeParticipants || []).filter(x => x !== userId); });
+  (sharedState.voiceRooms || []).forEach(v => { v.seats = (v.seats || []).map(s => s === userId ? null : s); v.activeParticipants = (v.activeParticipants || []).filter(x => x !== userId); });
+  persistSharedState(sharedState);
+  await pushCloudNow().catch(() => {});
+  broadcastState();
+  res.json({ ok: true });
+});
+
+app.post('/api/admin/restore-user', async (req, res) => {
+  await cloudLoadPromise;
+  const { userId } = req.body || {};
+  if (!sharedState || !Array.isArray(sharedState.users) || !userId) {
+    return res.status(400).json({ ok: false, error: 'Geçersiz istek.' });
+  }
+  const u = sharedState.users.find(x => x.id === userId);
+  if (!u) return res.status(404).json({ ok: false, error: 'Kullanıcı bulunamadı.' });
+  u.deleted = false;
+  u.deletedBy = null;
+  u.deletedAt = null;
+  u.deletedDateStr = '';
+  sharedState.deletedUserIds = (sharedState.deletedUserIds || []).filter(id => id !== userId);
   persistSharedState(sharedState);
   await pushCloudNow().catch(() => {});
   broadcastState();

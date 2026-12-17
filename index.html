@@ -32,54 +32,69 @@
     };
   </script>
   <style>
+    @keyframes stageAuraShift {
+      0%, 100% { background-position: 0% 0%, 100% 10%, 50% 100%; }
+      50% { background-position: 12% 8%, 88% 22%, 44% 92%; }
+    }
     body {
       font-family: 'Inter', sans-serif;
-      background-color: #07070b;
+      background-color: #06040f;
       background-image:
-        radial-gradient(ellipse 80% 50% at 12% -5%, rgba(249, 115, 22, 0.16), transparent 60%),
-        radial-gradient(ellipse 70% 45% at 92% 8%, rgba(168, 85, 247, 0.14), transparent 55%),
-        radial-gradient(ellipse 65% 45% at 50% 100%, rgba(14, 165, 233, 0.10), transparent 60%);
+        radial-gradient(ellipse 85% 55% at 8% -8%, rgba(255, 92, 53, 0.24), transparent 60%),
+        radial-gradient(ellipse 75% 50% at 94% 6%, rgba(192, 38, 211, 0.22), transparent 56%),
+        radial-gradient(ellipse 70% 50% at 50% 104%, rgba(6, 182, 212, 0.16), transparent 58%);
       background-attachment: fixed;
-      color: #f1f5f9;
+      color: #f8fafc;
       overflow-x: hidden;
+      animation: stageAuraShift 18s ease-in-out infinite;
     }
     .glass {
-      background: linear-gradient(155deg, rgba(24, 24, 34, 0.82) 0%, rgba(13, 13, 19, 0.90) 100%);
-      backdrop-filter: blur(22px);
-      -webkit-backdrop-filter: blur(22px);
-      border: 1px solid rgba(226, 232, 240, 0.13);
-      box-shadow: 0 10px 32px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      background: linear-gradient(155deg, rgba(28, 20, 48, 0.80) 0%, rgba(13, 10, 24, 0.90) 58%, rgba(9, 14, 28, 0.90) 100%);
+      backdrop-filter: blur(24px);
+      -webkit-backdrop-filter: blur(24px);
+      border: 1px solid rgba(232, 121, 249, 0.18);
+      box-shadow: 0 12px 36px rgba(3, 2, 12, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.12);
       transition: border-color 0.25s ease, box-shadow 0.25s ease, transform 0.22s ease;
     }
     .glass:hover {
-      border-color: rgba(249, 115, 22, 0.28);
-      box-shadow: 0 14px 38px rgba(0, 0, 0, 0.52), 0 0 22px rgba(249, 115, 22, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+      border-color: rgba(251, 146, 60, 0.42);
+      box-shadow: 0 16px 44px rgba(3, 2, 12, 0.65), 0 0 28px rgba(249, 115, 22, 0.14), 0 0 16px rgba(192, 38, 211, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.18);
     }
     .orange-btn {
-      background: linear-gradient(135deg, #ea580c 0%, #f97316 52%, #fb923c 100%);
-      border: 1px solid rgba(255, 237, 213, 0.34);
-      box-shadow: 0 6px 22px rgba(249, 115, 22, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+      background: linear-gradient(135deg, #ff4d2d 0%, #f97316 42%, #ec4899 100%);
+      border: 1px solid rgba(255, 237, 213, 0.40);
+      box-shadow: 0 6px 24px rgba(249, 115, 22, 0.45), 0 0 16px rgba(236, 72, 153, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.34);
       transition: filter 0.2s ease, transform 0.18s ease, box-shadow 0.2s ease;
     }
     .orange-btn:hover {
-      filter: brightness(1.12);
-      transform: translateY(-1.5px);
-      box-shadow: 0 10px 28px rgba(249, 115, 22, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+      filter: brightness(1.13);
+      transform: translateY(-2px);
+      box-shadow: 0 10px 30px rgba(249, 115, 22, 0.58), 0 0 24px rgba(236, 72, 153, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.42);
     }
     .silver-btn {
-      background: linear-gradient(135deg, #f1f5f9 0%, #cbd5e1 60%, #94a3b8 100%);
-      color: #09090b;
+      background: linear-gradient(135deg, #f8fafc 0%, #e0e7ff 55%, #a5b4fc 100%);
+      color: #09071a;
       font-weight: 800;
-      box-shadow: 0 4px 16px rgba(148, 163, 184, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+      box-shadow: 0 4px 18px rgba(129, 140, 248, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.8);
       transition: filter 0.2s ease, transform 0.18s ease;
     }
-    .silver-btn:hover { filter: brightness(1.07); transform: translateY(-1px); }
+    .silver-btn:hover { filter: brightness(1.06); transform: translateY(-1px); }
     input:focus, textarea:focus, select:focus {
       outline: none;
-      border-color: rgba(249, 115, 22, 0.65) !important;
-      box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.16);
+      border-color: rgba(232, 121, 249, 0.72) !important;
+      box-shadow: 0 0 0 3px rgba(232, 121, 249, 0.18), 0 0 14px rgba(249, 115, 22, 0.14);
     }
-    header, nav { backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); }
+    header {
+      background: linear-gradient(90deg, rgba(14, 9, 28, 0.90), rgba(26, 13, 38, 0.88), rgba(10, 16, 32, 0.90)) !important;
+      border-bottom: 1px solid rgba(232, 121, 249, 0.22) !important;
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.42);
+      backdrop-filter: blur(22px);
+      -webkit-backdrop-filter: blur(22px);
+    }
+    nav { backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); }
+    .bg-kilab-card { background: rgba(20, 15, 36, 0.82) !important; border-color: rgba(167, 139, 250, 0.18) !important; }
+    .bg-kilab-surface { background: rgba(12, 9, 24, 0.84) !important; }
+    .border-kilab-border { border-color: rgba(167, 139, 250, 0.18) !important; }
     .lyric-active { color: #fdba74; text-shadow: 0 0 18px rgba(249, 115, 22, 0.55); transform: scale(1.04); }
     .scrollbar-thin::-webkit-scrollbar { width: 6px; height: 6px; }
     .scrollbar-thin::-webkit-scrollbar-track { background: #111115; }
@@ -1229,7 +1244,10 @@
           if (!navigator.audioSession) return;
           const _onLiveMic = (() => { if (!activeLiveRoomId) return false; const meA = typeof getCurrentUser === 'function' ? getCurrentUser() : null; const rmA = (state.liveRooms || []).find(x => x.id === activeLiveRoomId); return !!(meA && rmA && (rmA.mic1UserId === meA.id || rmA.mic2UserId === meA.id)); })();
           const _onVoiceSeat = (() => { if (!activeVoiceRoomId) return false; const meA = typeof getCurrentUser === 'function' ? getCurrentUser() : null; const vmA = (state.voiceRooms || []).find(x => x.id === activeVoiceRoomId); return !!(meA && vmA && (vmA.seats || []).includes(meA.id)); })();
-          const target = mode || ((this.hasLiveMicTrack() || _onLiveMic || _onVoiceSeat || (typeof studioState !== 'undefined' && studioState && studioState.recording)) ? 'play-and-record' : 'playback');
+          const _micActiveOnVoice = _onVoiceSeat && (typeof WebRTCClient !== 'undefined' && !WebRTCClient.micMuted && !WebRTCClient._userSelfMuted && this.hasLiveMicTrack());
+          // Hoparlör modunda kulaklık yoksa iOS/mobilin ahizeye (earpiece) atmasını engellemek için sadece aktif mikrofonda play-and-record kullan
+          const _forceSpeaker = !!window._kilabForceSpeakerMode;
+          const target = mode || (_forceSpeaker ? 'playback' : ((_onLiveMic || _micActiveOnVoice || (typeof studioState !== 'undefined' && studioState && studioState.recording)) ? 'play-and-record' : 'playback'));
           if (navigator.audioSession.type !== target) {
             navigator.audioSession.type = target;
           }
@@ -2218,6 +2236,8 @@
         document.querySelectorAll('audio[id^="rtc_audio_"]').forEach(a => {
           const rid = a.id.replace('rtc_audio_', '');
           a.muted = false; a.volume = Math.max(0, Math.min(1, AudioEngine.roomMasterVolume || 1.0));
+          a.setAttribute('playsinline', '');
+          a.playsInline = true;
           if (AudioEngine.selectedOutId && typeof a.setSinkId === 'function') a.setSinkId(AudioEngine.selectedOutId).catch(() => {});
           a.play().then(() => {
             if (a.srcObject) this._attachRemoteStereoCentering(rid, a.srcObject, a);
@@ -3676,9 +3696,14 @@
         if (!window._studioPostPreviewPlaying) return;
         const baNow = document.getElementById('kilabBackingAudio');
         const bTime = (baNow && isFinite(baNow.currentTime)) ? baNow.currentTime : 0;
-        try { if (isFinite(aud.duration)) aud.currentTime = Math.max(0, Math.min(bTime + offset, Math.max(0, aud.duration - 0.05))); } catch (e) {}
+        const vTarget = bTime + offset;
         syncStudioPartnerVocals('play', bTime);
-        aud.play().catch(() => {});
+        if (vTarget < 0) {
+          try { aud.pause(); aud.currentTime = 0; } catch (e) {}
+        } else {
+          try { if (isFinite(aud.duration)) aud.currentTime = Math.max(0, Math.min(vTarget, Math.max(0, aud.duration - 0.05))); } catch (e) {}
+          aud.play().catch(() => {});
+        }
       };
       window._studioPostPreviewPlaying = true;
       const btn = document.getElementById('studioPostPreviewBtn');
@@ -3700,13 +3725,23 @@
       window._studioPostSyncTimer = setInterval(() => {
         if (!window._studioPostPreviewPlaying) return;
         const ba = document.getElementById('kilabBackingAudio');
-        if (ba && !ba.paused && isFinite(ba.currentTime) && !aud.paused && isFinite(aud.duration)) {
-          const target = Math.max(0, Math.min(ba.currentTime + offset, Math.max(0, aud.duration - 0.05)));
-          if (Math.abs(aud.currentTime - target) > 0.07) {
+        if (ba && !ba.paused && isFinite(ba.currentTime) && isFinite(aud.duration)) {
+          const rawTarget = ba.currentTime + offset;
+          if (rawTarget < 0) {
+            if (!aud.paused) { try { aud.pause(); aud.currentTime = 0; } catch (e) {} }
+            return;
+          }
+          if (aud.paused && rawTarget < aud.duration - 0.08) {
+            try { aud.currentTime = Math.max(0, rawTarget); } catch (e) {}
+            aud.play().catch(() => {});
+            return;
+          }
+          const target = Math.min(rawTarget, Math.max(0, aud.duration - 0.05));
+          if (!aud.paused && Math.abs(aud.currentTime - target) > 0.055) {
             try { aud.currentTime = target; } catch (e) {}
           }
         }
-      }, 120);
+      }, 80);
     }
 
     function downloadStudioLocalPreview(kind = 'vocal') {
@@ -3951,7 +3986,7 @@
           if (!ba.paused && ba.readyState >= 3 && ba.currentTime > 0.02) {
             triggerOnce();
           } else {
-            ba.addEventListener('playing', () => setTimeout(triggerOnce, 40), { once: true });
+            ba.addEventListener('playing', triggerOnce, { once: true });
             ba.addEventListener('error', triggerOnce, { once: true });
           }
         } else {
@@ -6270,12 +6305,22 @@
           if (!activePlayerState || activePlayerState.pid !== p.id) return;
           const bTime = (baEl && isFinite(baEl.currentTime)) ? baEl.currentTime : 0;
           if (p.vocalUrl && vp) {
-            try { if (isFinite(vp.duration)) vp.currentTime = Math.max(0, Math.min(bTime + baseVocalOffset, Math.max(0, vp.duration - 0.08))); } catch (e) {}
-            vp.play().catch(() => {});
+            const vT = bTime + baseVocalOffset;
+            if (vT < 0) {
+              try { vp.pause(); vp.currentTime = 0; } catch (e) {}
+            } else {
+              try { if (isFinite(vp.duration)) vp.currentTime = Math.max(0, Math.min(vT, Math.max(0, vp.duration - 0.08))); } catch (e) {}
+              vp.play().catch(() => {});
+            }
           }
           partnerEls.forEach(({ el, offset }) => {
-            try { if (isFinite(el.duration)) el.currentTime = Math.max(0, Math.min(bTime + offset, Math.max(0, el.duration - 0.08))); } catch (e) {}
-            el.play().catch(() => {});
+            const pT = bTime + offset;
+            if (pT < 0) {
+              try { el.pause(); el.currentTime = 0; } catch (e) {}
+            } else {
+              try { if (isFinite(el.duration)) el.currentTime = Math.max(0, Math.min(pT, Math.max(0, el.duration - 0.08))); } catch (e) {}
+              el.play().catch(() => {});
+            }
           });
         };
         if (baEl && !baEl.paused && baEl.readyState >= 3) {
@@ -6340,20 +6385,37 @@
         const ba = document.getElementById('kilabBackingAudio');
         if (ba && isFinite(ba.currentTime) && !ba.paused) {
           activePlayerState.currentTime = ba.currentTime;
-          const vOff = (activePlayerState && typeof activePlayerState.vocalOffset === 'number') ? activePlayerState.vocalOffset : 0.09;
+          const vOff = (activePlayerState && typeof activePlayerState.vocalOffset === 'number') ? activePlayerState.vocalOffset : 0;
           const vpSync = document.getElementById('kilabVocalPlayer');
-          if (vpSync && vpSync.src && !vpSync.paused && isFinite(vpSync.duration)) {
-            const targetV = Math.min(ba.currentTime + vOff, Math.max(0, vpSync.duration - 0.05));
-            if (Math.abs(vpSync.currentTime - targetV) > 0.07) {
-              try { vpSync.currentTime = targetV; } catch (e) {}
+          if (vpSync && vpSync.src && isFinite(vpSync.duration)) {
+            const rawV = ba.currentTime + vOff;
+            if (rawV < 0) {
+              if (!vpSync.paused) { try { vpSync.pause(); vpSync.currentTime = 0; } catch (e) {} }
+            } else if (vpSync.paused && rawV < vpSync.duration - 0.08) {
+              try { vpSync.currentTime = Math.max(0, rawV); } catch (e) {}
+              vpSync.play().catch(() => {});
+            } else if (!vpSync.paused) {
+              const targetV = Math.min(rawV, Math.max(0, vpSync.duration - 0.05));
+              if (Math.abs(vpSync.currentTime - targetV) > 0.055) {
+                try { vpSync.currentTime = targetV; } catch (e) {}
+              }
             }
           }
           document.querySelectorAll('audio.kilab-partner-vocal').forEach(a => {
-            if (!a.paused && isFinite(a.duration)) {
-              const pOff = Number(a.dataset.offset || vOff) || vOff;
-              const targetP = Math.min(ba.currentTime + pOff, Math.max(0, a.duration - 0.05));
-              if (Math.abs(a.currentTime - targetP) > 0.07) {
-                try { a.currentTime = targetP; } catch (e) {}
+            if (isFinite(a.duration)) {
+              const parsedOff = Number(a.dataset.offset);
+              const pOff = Number.isFinite(parsedOff) ? parsedOff : vOff;
+              const rawP = ba.currentTime + pOff;
+              if (rawP < 0) {
+                if (!a.paused) { try { a.pause(); a.currentTime = 0; } catch (e) {} }
+              } else if (a.paused && rawP < a.duration - 0.08) {
+                try { a.currentTime = Math.max(0, rawP); } catch (e) {}
+                a.play().catch(() => {});
+              } else if (!a.paused) {
+                const targetP = Math.min(rawP, Math.max(0, a.duration - 0.05));
+                if (Math.abs(a.currentTime - targetP) > 0.055) {
+                  try { a.currentTime = targetP; } catch (e) {}
+                }
               }
             }
           });

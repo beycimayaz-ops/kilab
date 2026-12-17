@@ -1583,6 +1583,7 @@
                 this.wiredHeadphoneMode = true;
                 if (!forWebRTC && !this.monitorEnabled && !this._userDisabledMonitor) {
                   this.monitorEnabled = true;
+                  if (typeof this.syncMonitorButtonUI === 'function') this.syncMonitorButtonUI();
                 }
                 if (activeTrack && typeof activeTrack.applyConstraints === 'function') {
                   try { await activeTrack.applyConstraints({ echoCancellation: false, autoGainControl: false, noiseSuppression: ns }); } catch (ce) {}
@@ -1688,9 +1689,17 @@
           }
         }
       },
+      syncMonitorButtonUI() {
+        const mt = document.getElementById('studioMonitorToggle');
+        if (mt) {
+          mt.textContent = this.monitorEnabled ? 'Monitör AÇIK' : 'Monitörü Aç';
+          mt.className = 'px-3 py-1.5 rounded-full text-xs font-bold border ' + (this.monitorEnabled ? 'bg-orange-500/20 border-orange-400 text-orange-300' : 'bg-kilab-card border-kilab-border text-slate-300');
+        }
+      },
       setMicVolume(v) {
         this.micVolume = Math.max(0, Math.min(2.0, Number(v)));
-        const muted = typeof WebRTCClient !== 'undefined' && (WebRTCClient.micMuted || WebRTCClient._userSelfMuted);
+        const inRoom = !!(activeLiveRoomId || activeVoiceRoomId);
+        const muted = inRoom && typeof WebRTCClient !== 'undefined' && (WebRTCClient.micMuted || WebRTCClient._userSelfMuted);
         const targetGain = muted ? 0 : (this.micVolume <= 0.01 ? 0 : this.micVolume * 1.3);
         if (this.ctx && this.micInputGain) this.micInputGain.gain.setTargetAtTime(targetGain, this.ctx.currentTime, 0.02);
         if (this.ctx && this.micMonitorGain && this.monitorEnabled) this.micMonitorGain.gain.setTargetAtTime(muted ? 0 : Math.min(1.5, this.micVolume), this.ctx.currentTime, 0.02);
@@ -1726,11 +1735,13 @@
         if (ctx.state === 'suspended') { try { await ctx.resume(); } catch (e) {} }
         if (!enabled) {
           if (this.micMonitorGain) this.micMonitorGain.gain.setTargetAtTime(0, ctx.currentTime, 0.02);
+          this.syncMonitorButtonUI();
           return { ok: true, msg: 'Kulaklık monitörü kapatıldı.' };
         }
         try {
           await this.ensureMicPipeline(false);
           if (this.micMonitorGain) this.micMonitorGain.gain.setTargetAtTime(this.micVolume, ctx.currentTime, 0.02);
+          this.syncMonitorButtonUI();
           return { ok: true, msg: 'Kulaklık monitörü aktif — sesini gecikmesiz duyuyorsun!' };
         } catch (e) {
           this.monitorEnabled = false;
@@ -4106,11 +4117,18 @@
         showToast('Vokal kaydı sunucuya yüklenemedi' + detail, 'error');
         return;
       }
+      // Canlı yayın ile aynı mantık: Kayıt sırasında Web Audio içinde tek kanal olarak mikslenen (vokal + müzik) dosyayı yükle
+      let mixUrl = null;
+      const mixBytes = (studioState.mixChunks || []).reduce((acc, c) => acc + (c ? c.size : 0), 0);
+      if (studioState.mixChunks && studioState.mixChunks.length && mixBytes >= 200) {
+        try { mixUrl = await uploadRecordedChunks(studioState.mixChunks); } catch (me) { mixUrl = null; }
+      }
       const fullDur = Number(studioState.song.duration) || 180;
 
       if (studioState.mode === 'join-group' && studioState.targetPerf) {
         if (studioState.targetPerf.groupClosed) { showToast('Bu grup düeti katılıma kapatılmıştır.', 'error'); return; }
         studioState.targetPerf.partners.push(me.id);
+        if (mixUrl) studioState.targetPerf.mixUrl = mixUrl;
         if (vocalUrl) {
           studioState.targetPerf.partnerVocals = studioState.targetPerf.partnerVocals || [];
           studioState.targetPerf.partnerVocals.push({ userId: me.id, vocalUrl, segments: studioState.vocalSegments || [], latencyOffsetSec: typeof studioState.latencyOffsetSec === 'number' ? studioState.latencyOffsetSec : 0, recStartBackingTime: studioState.recStartBackingTime || 0, userSyncOffsetSec: studioState.userSyncOffsetSec || 0, vocalVolume: AudioEngine.micVolume, effect: studioState.effect, reverbLevel: AudioEngine.reverbPct, delayLevel: AudioEngine.delayPct });
@@ -4130,6 +4148,7 @@
           vocalVolume: AudioEngine.micVolume, musicVolume: AudioEngine.musicVolume, latencyOffsetSec: typeof studioState.targetPerf.latencyOffsetSec === 'number' ? studioState.targetPerf.latencyOffsetSec : 0, recStartBackingTime: studioState.targetPerf.recStartBackingTime || 0, userSyncOffsetSec: studioState.targetPerf.userSyncOffsetSec || 0,
           vocalSegments: studioState.vocalSegments || [], duetPart: studioState.duetPart || '2',
           vocalUrl: studioState.targetPerf.vocalUrl || null,
+          mixUrl: mixUrl || null,
           partnerVocals: vocalUrl ? [{ userId: me.id, vocalUrl, segments: studioState.vocalSegments || [], latencyOffsetSec: typeof studioState.latencyOffsetSec === 'number' ? studioState.latencyOffsetSec : 0, recStartBackingTime: studioState.recStartBackingTime || 0, userSyncOffsetSec: studioState.userSyncOffsetSec || 0, vocalVolume: AudioEngine.micVolume }] : [],
           duration: fullDur, recordedDuration: duetDur,
           caption: cap, createdAtMs: Date.now(), createdAt: formatExactTimeTR(Date.now()), listens: 1, likes: [], favorites: [], gifts: 0, comments: []
@@ -4146,7 +4165,7 @@
         effect: studioState.effect, reverbLevel: AudioEngine.reverbPct, delayLevel: AudioEngine.delayPct,
         vocalVolume: AudioEngine.micVolume, musicVolume: AudioEngine.musicVolume, latencyOffsetSec: typeof studioState.latencyOffsetSec === 'number' ? studioState.latencyOffsetSec : 0, recStartBackingTime: studioState.recStartBackingTime || 0, userSyncOffsetSec: studioState.userSyncOffsetSec || 0,
         vocalSegments: studioState.vocalSegments || [], duetPart: studioState.duetPart || '1',
-        vocalUrl, duration: fullDur, recordedDuration: recDur,
+        vocalUrl, mixUrl: mixUrl || null, duration: fullDur, recordedDuration: recDur,
         caption: cap, createdAtMs: Date.now(), createdAt: formatExactTimeTR(Date.now()), listens: 1, likes: [], favorites: [], gifts: 0, comments: []
       };
       state.performances.unshift(newPerf);
@@ -6274,63 +6293,82 @@
       if (typeof p.musicVolume === 'number') AudioEngine.setMusicVolume(p.musicVolume);
       const vp = document.getElementById('kilabVocalPlayer');
       const partnerEls = [];
-      if (p.vocalUrl && vp) {
-        vp.src = p.vocalUrl;
-        vp.volume = Math.max(0, Math.min(1, typeof p.vocalVolume === 'number' ? Math.min(1, p.vocalVolume / 1.45) : 1.0));
-        vp.load();
-      }
-      (Array.isArray(p.partnerVocals) ? p.partnerVocals : []).forEach((pv, idx) => {
-        if (!pv || !pv.vocalUrl) return;
-        const pvOffset = -(typeof pv.recStartBackingTime === 'number' ? pv.recStartBackingTime : 0) + (typeof pv.userSyncOffsetSec === 'number' ? pv.userSyncOffsetSec : 0);
-        const a = document.createElement('audio');
-        a.id = 'kilabPartnerVocal_' + idx; a.className = 'kilab-partner-vocal'; a.playsInline = true; a.src = pv.vocalUrl;
-        a.dataset.offset = String(pvOffset);
-        a.volume = Math.max(0, Math.min(1, typeof pv.vocalVolume === 'number' ? Math.min(1, pv.vocalVolume / 1.45) : 1.0));
-        document.body.appendChild(a);
-        a.load();
-        partnerEls.push({ el: a, offset: pvOffset });
-      });
-      const waitReady = (el) => new Promise(res => {
-        if (!el || !el.src || el.readyState >= 2) return res();
-        const done = () => { el.removeEventListener('canplay', done); el.removeEventListener('error', done); res(); };
-        el.addEventListener('canplay', done);
-        el.addEventListener('error', done);
-        setTimeout(done, 1500);
-      });
-      Promise.all([waitReady(vp), ...partnerEls.map(x => waitReady(x.el))]).then(() => {
-        if (!activePlayerState || activePlayerState.pid !== p.id) return;
-        AudioEngine.startBackingTrack(song, 0);
-        const baEl = document.getElementById('kilabBackingAudio');
-        const startVocalsLocked = () => {
-          if (!activePlayerState || activePlayerState.pid !== p.id) return;
-          const bTime = (baEl && isFinite(baEl.currentTime)) ? baEl.currentTime : 0;
-          if (p.vocalUrl && vp) {
-            const vT = bTime + baseVocalOffset;
-            if (vT < 0) {
-              try { vp.pause(); vp.currentTime = 0; } catch (e) {}
-            } else {
-              try { if (isFinite(vp.duration)) vp.currentTime = Math.max(0, Math.min(vT, Math.max(0, vp.duration - 0.08))); } catch (e) {}
-              vp.play().catch(() => {});
-            }
-          }
-          partnerEls.forEach(({ el, offset }) => {
-            const pT = bTime + offset;
-            if (pT < 0) {
-              try { el.pause(); el.currentTime = 0; } catch (e) {}
-            } else {
-              try { if (isFinite(el.duration)) el.currentTime = Math.max(0, Math.min(pT, Math.max(0, el.duration - 0.08))); } catch (e) {}
-              el.play().catch(() => {});
-            }
-          });
-        };
-        if (baEl && !baEl.paused && baEl.readyState >= 3) {
-          startVocalsLocked();
-        } else if (baEl) {
-          baEl.addEventListener('playing', startVocalsLocked, { once: true });
-        } else {
-          startVocalsLocked();
+      const useSingleMix = !!(p.mixUrl && typeof p.mixUrl === 'string');
+      if (useSingleMix) {
+        // Sıfır kayma (0ms drift): Canlı yayın gibi vokal + müzik tek akışta çalınır
+        activePlayerState.singleMix = true;
+        AudioEngine.stopBackingTrack();
+        const baElMix = document.getElementById('kilabBackingAudio');
+        if (baElMix) {
+          try {
+            baElMix.pause();
+            baElMix.src = p.mixUrl;
+            baElMix.volume = 1.0;
+            baElMix.currentTime = 0;
+            baElMix.play().catch(() => {});
+          } catch (e) {}
         }
-      });
+        if (vp) { try { vp.pause(); vp.src = ''; } catch (e) {} }
+      } else {
+        activePlayerState.singleMix = false;
+        if (p.vocalUrl && vp) {
+          vp.src = p.vocalUrl;
+          vp.volume = Math.max(0, Math.min(1, typeof p.vocalVolume === 'number' ? Math.min(1, p.vocalVolume / 1.45) : 1.0));
+          vp.load();
+        }
+        (Array.isArray(p.partnerVocals) ? p.partnerVocals : []).forEach((pv, idx) => {
+          if (!pv || !pv.vocalUrl) return;
+          const pvOffset = -(typeof pv.recStartBackingTime === 'number' ? pv.recStartBackingTime : 0) + (typeof pv.userSyncOffsetSec === 'number' ? pv.userSyncOffsetSec : 0);
+          const a = document.createElement('audio');
+          a.id = 'kilabPartnerVocal_' + idx; a.className = 'kilab-partner-vocal'; a.playsInline = true; a.src = pv.vocalUrl;
+          a.dataset.offset = String(pvOffset);
+          a.volume = Math.max(0, Math.min(1, typeof pv.vocalVolume === 'number' ? Math.min(1, pv.vocalVolume / 1.45) : 1.0));
+          document.body.appendChild(a);
+          a.load();
+          partnerEls.push({ el: a, offset: pvOffset });
+        });
+        const waitReady = (el) => new Promise(res => {
+          if (!el || !el.src || el.readyState >= 2) return res();
+          const done = () => { el.removeEventListener('canplay', done); el.removeEventListener('error', done); res(); };
+          el.addEventListener('canplay', done);
+          el.addEventListener('error', done);
+          setTimeout(done, 1500);
+        });
+        Promise.all([waitReady(vp), ...partnerEls.map(x => waitReady(x.el))]).then(() => {
+          if (!activePlayerState || activePlayerState.pid !== p.id) return;
+          AudioEngine.startBackingTrack(song, 0);
+          const baEl = document.getElementById('kilabBackingAudio');
+          const startVocalsLocked = () => {
+            if (!activePlayerState || activePlayerState.pid !== p.id) return;
+            const bTime = (baEl && isFinite(baEl.currentTime)) ? baEl.currentTime : 0;
+            if (p.vocalUrl && vp) {
+              const vT = bTime + baseVocalOffset;
+              if (vT < 0) {
+                try { vp.pause(); vp.currentTime = 0; } catch (e) {}
+              } else {
+                try { if (isFinite(vp.duration)) vp.currentTime = Math.max(0, Math.min(vT, Math.max(0, vp.duration - 0.08))); } catch (e) {}
+                vp.play().catch(() => {});
+              }
+            }
+            partnerEls.forEach(({ el, offset }) => {
+              const pT = bTime + offset;
+              if (pT < 0) {
+                try { el.pause(); el.currentTime = 0; } catch (e) {}
+              } else {
+                try { if (isFinite(el.duration)) el.currentTime = Math.max(0, Math.min(pT, Math.max(0, el.duration - 0.08))); } catch (e) {}
+                el.play().catch(() => {});
+              }
+            });
+          };
+          if (baEl && !baEl.paused && baEl.readyState >= 3) {
+            startVocalsLocked();
+          } else if (baEl) {
+            baEl.addEventListener('playing', startVocalsLocked, { once: true });
+          } else {
+            startVocalsLocked();
+          }
+        });
+      }
       const owner = getUser(p.ownerId);
       const partnerU = (p.mode === 'duet' && p.partners && p.partners.length) ? getUser(p.partners[0]) : null;
       const modeLbl = { 'solo': 'Solo Performans', 'open-duet': 'Açık Düet (Senin Kaydın)', 'duet': 'Düet Performansı', 'group': 'Grup Performansı' }[p.mode] || 'Performans';

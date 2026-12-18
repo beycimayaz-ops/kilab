@@ -1437,6 +1437,10 @@
             this.musicMixGain.gain.setTargetAtTime(Math.min(1.0, this.musicVolume * 0.92), ctx.currentTime, 0.02);
             this.musicMediaSrc.connect(this.musicMixGain);
           }
+          if (this.nextMusicGain && this.musicMixGain && (!activeLiveRoomId)) {
+            try { this.nextMusicGain.disconnect(this.musicMixGain); } catch (e) {}
+            this.nextMusicGain.connect(this.musicMixGain);
+          }
           if (this.musicMixGain && this.mixBus) {
             try { this.musicMixGain.disconnect(this.mixBus); } catch (e) {}
             this.musicMixGain.connect(this.mixBus);
@@ -1898,6 +1902,7 @@
           el._kilabSwitchedToFullBacking = false;
           if (window._kilabSeamlessTimer) { clearInterval(window._kilabSeamlessTimer); window._kilabSeamlessTimer = null; }
           let _nextPreloadEl = document.getElementById('kilabBackingAudioNext');
+          if (this.nextMusicGain) { try { this.nextMusicGain.disconnect(); } catch (e) {} this.nextMusicGain = null; }
           if (_nextPreloadEl) { try { _nextPreloadEl.pause(); _nextPreloadEl.remove(); } catch (e) {} _nextPreloadEl = null; }
           const _resolveOrigFullUrl = () => {
             if (typeof studioState === 'undefined' || !studioState || !studioState.song) return null;
@@ -1935,6 +1940,11 @@
                   const nextSrc = ctx.createMediaElementSource(_nextPreloadEl);
                   nextSrc.connect(_nextGain);
                   _nextGain.connect(this.musicGain);
+                  this.nextMusicGain = _nextGain;
+                  this.ensureBuses();
+                  if (this.musicMixGain && !activeLiveRoomId) {
+                    _nextGain.connect(this.musicMixGain);
+                  }
                   _nextPreloadEl._kilabGainWired = true;
                   _nextPreloadEl.volume = 1.0;
                 } catch (e) {

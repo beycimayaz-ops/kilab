@@ -161,6 +161,18 @@
     }
     @keyframes frameRoyal { 0%,100%{box-shadow:0 0 12px rgba(251,191,36,0.85), 0 0 24px rgba(245,158,11,0.45);} 50%{box-shadow:0 0 22px rgba(253,224,71,1), 0 0 36px rgba(249,115,22,0.75);} }
     .frame-royal { border: 2.5px solid #fde047; animation: frameRoyal 2s infinite; }
+    @keyframes royalSpinGlow { 0% { filter: hue-rotate(0deg) drop-shadow(0 0 12px rgba(251,191,36,0.9)); } 50% { filter: hue-rotate(18deg) drop-shadow(0 0 24px rgba(253,224,71,1)); } 100% { filter: hue-rotate(0deg) drop-shadow(0 0 12px rgba(251,191,36,0.9)); } }
+    @keyframes luxShimmer { 0%,100% { box-shadow: 0 0 0 2px #09071a, 0 0 18px currentColor, inset 0 0 10px rgba(255,255,255,0.45); } 50% { box-shadow: 0 0 0 2px #09071a, 0 0 34px currentColor, 0 0 50px rgba(255,255,255,0.35), inset 0 0 14px rgba(255,255,255,0.8); } }
+    .frame-lux-solar { padding: 3px; color: #f59e0b; background: conic-gradient(#fef08a, #f97316, #ef4444, #fbbf24, #ffffff, #fef08a); animation: luxShimmer 2s ease-in-out infinite; }
+    .frame-lux-aurora { padding: 3px; color: #22d3ee; background: linear-gradient(135deg, #2dd4bf, #38bdf8, #818cf8, #e879f9, #2dd4bf); animation: luxShimmer 2.4s ease-in-out infinite; }
+    .frame-lux-velvet-rose { padding: 3px; color: #fb7185; background: linear-gradient(135deg, #be123c, #fb7185, #fde68a, #f43f5e); animation: luxShimmer 2.2s ease-in-out infinite; }
+    .frame-lux-platinum { padding: 3px; color: #e2e8f0; background: linear-gradient(135deg, #94a3b8, #f8fafc, #cbd5e1, #38bdf8, #ffffff); animation: luxShimmer 2.1s ease-in-out infinite; }
+    .frame-lux-neon-violet { padding: 3px; color: #c084fc; background: conic-gradient(#a855f7, #ec4899, #06b6d4, #8b5cf6, #f0abfc, #a855f7); animation: luxShimmer 1.9s ease-in-out infinite; }
+    .frame-kraliyet-obsidian { padding: 3.5px; color: #f8fafc; background: linear-gradient(135deg, #050509, #e2e8f0, #181825, #fbbf24, #ffffff, #09090b); animation: royalSpinGlow 2.4s ease-in-out infinite; box-shadow: 0 0 0 2px #fbbf24, 0 0 30px rgba(251,191,36,0.85); }
+    .frame-kraliyet-imperial { padding: 3.5px; color: #fde047; background: conic-gradient(#fbbf24, #ffffff, #f97316, #b45309, #fef08a, #fbbf24); animation: royalSpinGlow 2s ease-in-out infinite; box-shadow: 0 0 0 2px #fff7ed, 0 0 32px rgba(250,204,21,0.95); }
+    .frame-kraliyet-ruby { padding: 3.5px; color: #fb7185; background: conic-gradient(#881337, #f43f5e, #fde047, #ffffff, #be123c, #881337); animation: luxShimmer 1.8s ease-in-out infinite; box-shadow: 0 0 0 2px #ffe4e6, 0 0 30px rgba(244,63,94,0.9); }
+    .frame-kraliyet-emerald { padding: 3.5px; color: #34d399; background: conic-gradient(#064e3b, #10b981, #fde047, #ecfdf5, #059669, #064e3b); animation: luxShimmer 1.9s ease-in-out infinite; box-shadow: 0 0 0 2px #d1fae5, 0 0 30px rgba(16,185,129,0.9); }
+    .frame-kraliyet-sapphire { padding: 3.5px; color: #38bdf8; background: conic-gradient(#0c4a6e, #38bdf8, #e0f2fe, #818cf8, #0284c7, #0c4a6e); animation: luxShimmer 1.85s ease-in-out infinite; box-shadow: 0 0 0 2px #e0f2fe, 0 0 32px rgba(56,189,248,0.95); }
     .frame-neon-cyber { border: 2.5px solid #22d3ee; box-shadow: 0 0 14px #06b6d4, inset 0 0 8px #a855f7; }
     .frame-flame-stage { border: 2.5px solid #f97316; box-shadow: 0 0 16px #ef4444, 0 0 26px rgba(249,115,22,0.7); }
     .frame-diamond-star { border: 2.5px solid #e0f2fe; box-shadow: 0 0 16px #7dd3fc, 0 0 28px rgba(56,189,248,0.65); }
@@ -403,7 +415,17 @@
       { id: 'cyber_prism', name: '🌈 Siber Prizma (Yanar Döner)', css: 'frame-cyber-prism', emblem: '🌈 Siber Prizma', weekly: false },
       { id: 'emerald_king', name: '💚 Zümrüt Şampiyon (Kabartmalı)', css: 'frame-emerald-king', emblem: '💚 Zümrüt Şampiyon', weekly: false },
       { id: 'phoenix_aura', name: '🔥 Anka Alevi (Yarışma Ödülü)', css: 'frame-phoenix-aura', emblem: '🔥 Anka Alevi', weekly: false },
-      { id: 'crystal_ice', name: '❄️ Buz Kristali (Işıklı 3D)', css: 'frame-crystal-ice', emblem: '❄️ Buz Kristali', weekly: false }
+      { id: 'crystal_ice', name: '❄️ Buz Kristali (Işıklı 3D)', css: 'frame-crystal-ice', emblem: '❄️ Buz Kristali', weekly: false },
+      { id: 'lux_solar', name: '☀️ Güneş Tacı (Işıklı)', css: 'frame-lux-solar', emblem: '☀️ Güneş Tacı', weekly: false },
+      { id: 'lux_aurora', name: 'Aurora Işıltısı (Işıklı)', css: 'frame-lux-aurora', emblem: '🌈 Aurora Işıltısı', weekly: false },
+      { id: 'lux_velvet_rose', name: '🌹 Kadife Gül & Altın (Işıklı)', css: 'frame-lux-velvet-rose', emblem: '🌹 Kadife Gül', weekly: false },
+      { id: 'lux_platinum', name: '🤍 Platin Star (Işıklı)', css: 'frame-lux-platinum', emblem: '🤍 Platin Star', weekly: false },
+      { id: 'lux_neon_violet', name: '💜 Neon Mor Disko (Işıklı)', css: 'frame-lux-neon-violet', emblem: '💜 Neon Mor', weekly: false },
+      { id: 'kraliyet_obsidian', name: '👑 Obsidyen Taç (Kraliyet)', css: 'frame-kraliyet-obsidian', emblem: '👑 Obsidyen (Kraliyet)', weekly: false, adminOnly: true },
+      { id: 'kraliyet_imperial', name: '👑 İmparatorluk Altını (Kraliyet)', css: 'frame-kraliyet-imperial', emblem: '👑 İmparatorluk (Kraliyet)', weekly: false, adminOnly: true },
+      { id: 'kraliyet_ruby', name: '👑 Yakut Hükümdar (Kraliyet)', css: 'frame-kraliyet-ruby', emblem: '👑 Yakut (Kraliyet)', weekly: false, adminOnly: true },
+      { id: 'kraliyet_emerald', name: '👑 Zümrüt Asalet (Kraliyet)', css: 'frame-kraliyet-emerald', emblem: '👑 Zümrüt (Kraliyet)', weekly: false, adminOnly: true },
+      { id: 'kraliyet_sapphire', name: '👑 Safir Yıldız (Kraliyet)', css: 'frame-kraliyet-sapphire', emblem: '👑 Safir (Kraliyet)', weekly: false, adminOnly: true }
     ];
 
     function getDefaultState() {
@@ -1715,6 +1737,17 @@
         if (this.ctx && this.musicGain) this.musicGain.gain.setTargetAtTime(scaled, this.ctx.currentTime, 0.02);
         if (this.ctx && this.musicMixGain) this.musicMixGain.gain.setTargetAtTime(Math.min(1.0, this.musicVolume * 0.92), this.ctx.currentTime, 0.02);
         if (this.ctx && this.musicWebrtcGain) this.musicWebrtcGain.gain.setTargetAtTime(Math.min(1.15, this.musicVolume * 0.95), this.ctx.currentTime, 0.02);
+        if (typeof studioState !== 'undefined' && studioState && (studioState.mode === 'join-duet' || studioState.mode === 'join-group')) {
+          const vpJ = document.getElementById('kilabVocalPlayer');
+          if (vpJ) {
+            if (vpJ._kilabMixGain && this.ctx) vpJ._kilabMixGain.gain.setTargetAtTime(Math.min(1.0, this.musicVolume * 0.92), this.ctx.currentTime, 0.02);
+            else try { vpJ.volume = Math.max(0, Math.min(1, scaled)); } catch (e) {}
+          }
+          document.querySelectorAll('audio.kilab-partner-vocal').forEach(a => {
+            if (a._kilabMixGain && this.ctx) a._kilabMixGain.gain.setTargetAtTime(Math.min(1.0, this.musicVolume * 0.92), this.ctx.currentTime, 0.02);
+            else try { a.volume = Math.max(0, Math.min(1, scaled)); } catch (e) {}
+          });
+        }
       },
 
       stopMicStream() {
@@ -1775,6 +1808,9 @@
       },
 
       resolveBackingUrl(song) {
+        if (typeof studioState !== 'undefined' && studioState && (studioState.mode === 'join-duet' || studioState.mode === 'join-group') && studioState.targetPerf && studioState.targetPerf.mixUrl) {
+          return studioState.targetPerf.mixUrl;
+        }
         if (!song) return null;
         const direct = song.audioUrl || song.backingUrl || song.fileUrl || song.url || song.src || (song.id ? runtimeAudioUrls[song.id] : null);
         if (direct && direct !== 'DEMO') return direct;
@@ -2425,7 +2461,7 @@
           <button id="logoutBtn" class="p-2 rounded-full bg-kilab-card border border-kilab-border hover:border-rose-500 text-slate-400" title="Çıkış Yap"><i data-lucide="log-out" class="w-4 h-4"></i></button>
         `;
         document.getElementById('headerProfileBtn').onclick = () => { state.viewingUserId = null; switchTab('profile'); };
-        document.getElementById('logoutBtn').onclick = () => { const m=getCurrentUser(); if(m) m.isOnline=false; state.currentUserId = null; saveState(); renderApp(); };
+        document.getElementById('logoutBtn').onclick = () => { const m=getCurrentUser(); if(m) m.isOnline=false; closePerformancePlayerCompletely(); state.currentUserId = null; state.activeTab = 'explore'; state.viewingUserId = null; state.activeChatUserId = null; msgBoxMode = 'inbox'; localStorage.removeItem('kilab_login_at'); saveState(); renderApp(); };
       }
     }
 
@@ -2447,6 +2483,7 @@
       const um = me ? state.messages.filter(m => m.to === me.id && !m.read).length : 0;
       const mb = document.getElementById('msgUnreadBadge');
       if (mb) { mb.textContent = um; mb.classList.toggle('hidden', um === 0); }
+      if (me && !localStorage.getItem('kilab_login_at')) localStorage.setItem('kilab_login_at', String(Date.now()));
       const un = me ? state.notifications.filter(n => !n.read && (!n.toUserId || n.toUserId === me.id)).length : 0;
       const nb = document.getElementById('notifBadge');
       if (nb) { nb.textContent = un; nb.classList.toggle('hidden', un === 0); }
@@ -2474,6 +2511,22 @@
       if (isDeviceBanned || (me && (isTimedBanned || (state.bannedIPs || []).includes(me.ip)))) {
         document.getElementById('mainContent').innerHTML = `<div class="glass rounded-3xl p-8 text-center max-w-lg mx-auto mt-10 border border-rose-500/40"><h2 class="text-2xl font-black text-rose-400 mb-2">Hesap veya IP Engellendi</h2><p class="text-sm text-slate-300 mb-4">${escapeHtml(me.banReason || 'Erişim yönetici tarafından kısıtlandı.')}</p><button onclick="state.currentUserId=null; saveState(); openAuthModal('login');" class="px-5 py-2.5 rounded-full bg-kilab-card border border-kilab-border text-sm font-semibold">Farklı Hesapla Giriş</button></div>`;
         lucide.createIcons(); return;
+      }
+      const _forceCheckMe = getCurrentUser();
+      if (_forceCheckMe && _forceCheckMe.forceLogoutAt) {
+        const _loginTs = Number(localStorage.getItem('kilab_login_at') || 0);
+        if (!_loginTs || _forceCheckMe.forceLogoutAt > _loginTs) {
+          closePerformancePlayerCompletely();
+          state.currentUserId = null;
+          state.activeTab = 'explore';
+          state.viewingUserId = null;
+          state.activeChatUserId = null;
+          localStorage.removeItem('kilab_login_at');
+          saveState();
+          showToast('Yönetici tarafından tüm cihazlardan çıkış yaptırıldınız.', 'error');
+          openAuthModal('login');
+          return;
+        }
       }
       const main = document.getElementById('mainContent');
       if (!me) {
@@ -2562,9 +2615,22 @@
       const topDuets = (state.featuredTopDuetsIds || []).length ? publicPerfs.filter(p => state.featuredTopDuetsIds.includes(p.id)) : [...publicPerfs].filter(p => p.mode === 'open-duet' || p.mode === 'duet').sort((a, b) => (duetJoinCount(b.id) * 15 + b.likes.length * 5) - (duetJoinCount(a.id) * 15 + a.likes.length * 5)).slice(0, 3);
       const topGroups = (state.featuredTopGroupsIds || []).length ? publicPerfs.filter(p => state.featuredTopGroupsIds.includes(p.id)) : [...publicPerfs].filter(p => p.mode === 'group').sort((a, b) => (b.likes.length * 10 + (b.partners || []).length * 8 + b.listens) - (a.likes.length * 10 + (a.partners || []).length * 8 + a.listens)).slice(0, 3);
 
-      const renderExploreRankCard = (title, accent, badge, items, emptyText) => `
+      const openExploreHashtagModal = (tag) => {
+        const cleanTag = tag.toLowerCase();
+        const taggedPerfs = state.performances.filter(p => !p.isPrivate && !isPerfBlocked(p) && ((p.caption || '').toLowerCase().includes(cleanTag)));
+        openModal(`<div class="space-y-3"><div class="flex justify-between items-center"><h3 class="text-base font-black text-orange-300">${escapeHtml(tag)} (${taggedPerfs.length})</h3><button onclick="closeModal()" class="p-1.5 rounded-full hover:bg-white/10"><i data-lucide="x" class="w-5 h-5"></i></button></div><div class="space-y-2.5 max-h-[65vh] overflow-y-auto">${taggedPerfs.length ? taggedPerfs.map(p => renderPerformanceCard(p)).join('') : `<p class="text-xs text-slate-400 py-6 text-center">${escapeHtml(tag)} etiketiyle paylaşılmış kayıt bulunmuyor.</p>`}</div></div>`);
+        lucide.createIcons();
+      };
+      window.openExploreHashtagModal = openExploreHashtagModal;
+      const renderExploreRankCard = (title, accent, badge, items, emptyText, hashtag = '') => `
         <div class="glass rounded-2xl p-4 space-y-3 border border-slate-300/15">
-          <div class="flex items-center justify-between gap-2"><h2 class="font-black text-sm ${accent}">${title}</h2><span class="text-[10px] text-slate-400 font-semibold">${badge}</span></div>
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <h2 class="font-black text-sm ${accent}">${title}</h2>
+              ${hashtag ? `<button type="button" onclick="openExploreHashtagModal('${hashtag}')" class="text-[10px] font-bold text-orange-300/90 hover:text-orange-200 hover:underline mt-0.5 block">${hashtag}</button>` : ''}
+            </div>
+            <span class="text-[10px] text-slate-400 font-semibold shrink-0">${badge}</span>
+          </div>
           ${items.length ? items.map((p, idx) => {
             const s = getSong(p.songId), u = getUser(p.ownerId);
             return `<div class="bg-kilab-surface p-2.5 rounded-xl border border-kilab-border flex items-center justify-between gap-2">
@@ -2602,12 +2668,12 @@
 
           <!-- Trends, Competitions & 5 Ranked Categories -->
           <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
-            ${renderExploreRankCard('🔥 Trendler', 'text-orange-300', 'Öne Çıkanlar', trends, 'Henüz trend kayıt yok.')}
-            ${renderExploreRankCard('🌟 Haftanın Yıldızları', 'text-amber-300', 'Haftalık Top', stars, 'Henüz haftanın yıldızı yok.')}
-            ${renderExploreRankCard('🌙 Bu Ayın Yıldızları', 'text-sky-300', 'Aylık Top', monthlyStars, 'Bu ay henüz öne çıkan kayıt yok.')}
-            ${renderExploreRankCard('❤️ En Çok Beğenilenler', 'text-rose-300', 'Beğeni Liderleri', topLiked, 'Henüz beğenilen kayıt yok.')}
-            ${renderExploreRankCard('👥 En Çok Düetine Katılanlar', 'text-indigo-300', 'Düet Yıldızları', topDuets, 'Henüz düet kaydı yok.')}
-            ${renderExploreRankCard('👨‍👩‍👧‍👦 En Beğenilen Grup Performansları', 'text-emerald-300', 'Grup Sahnesi', topGroups, 'Henüz grup performansı yok.')}
+            ${renderExploreRankCard('🔥 Trendler', 'text-orange-300', 'Öne Çıkanlar', trends, 'Henüz trend kayıt yok.', '#trendler')}
+            ${renderExploreRankCard('🌟 Haftanın Yıldızları', 'text-amber-300', 'Haftalık Top', stars, 'Henüz haftanın yıldızı yok.', '#haftanınyıldızları')}
+            ${renderExploreRankCard('🌙 Bu Ayın Yıldızları', 'text-sky-300', 'Aylık Top', monthlyStars, 'Bu ay henüz öne çıkan kayıt yok.', '#buayınyıldızları')}
+            ${renderExploreRankCard('❤️ En Çok Beğenilenler', 'text-rose-300', 'Beğeni Liderleri', topLiked, 'Henüz beğenilen kayıt yok.', '#ençokbeğenilenler')}
+            ${renderExploreRankCard('👥 En Çok Düetine Katılanlar', 'text-indigo-300', 'Düet Yıldızları', topDuets, 'Henüz düet kaydı yok.', '#ençokdüetinekatılanlar')}
+            ${renderExploreRankCard('👨‍👩‍👧‍👦 En Beğenilen Grup Performansları', 'text-emerald-300', 'Grup Sahnesi', topGroups, 'Henüz grup performansı yok.', '#enbeğenilengrupperformansları')}
           </div>
 
           <!-- User Search (Only shows results when searching) -->
@@ -3461,7 +3527,33 @@
           el.play().catch(() => {});
         } catch (e) {}
       };
-      if (tp.vocalUrl && vp) playAt(vp, tp.vocalUrl);
+      // Eğer önceki kaydın birleşik mixUrl'i varsa müzikle zaten birleşmiştir; izole ham vokal oynatıp karıştırma!
+      if (tp.mixUrl) {
+        if (vp) { try { vp.pause(); vp.src = ''; } catch (e) {} }
+        document.querySelectorAll('audio.kilab-partner-vocal').forEach(a => { try { a.pause(); a.remove(); } catch (e) {} });
+        return;
+      }
+      // Eski (mixUrl olmayan) kayıtlarda partner vokali mixBus'a bağla ki yayınlanınca kaybolmasın
+      const wireIntoMix = (el) => {
+        if (!el || el._kilabMixWired) return;
+        const _isIOSm = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+        if (_isIOSm) return;
+        try {
+          const ctx = AudioEngine.ensureCtx();
+          AudioEngine.ensureMixRouting();
+          if (ctx && AudioEngine.mixBus) {
+            const pSrc = ctx.createMediaElementSource(el);
+            const pGain = ctx.createGain();
+            pGain.gain.value = Math.min(1.0, AudioEngine.musicVolume * 0.92);
+            pSrc.connect(pGain);
+            pGain.connect(AudioEngine.mixBus);
+            pGain.connect(ctx.destination);
+            el._kilabMixWired = true;
+            el._kilabMixGain = pGain;
+          }
+        } catch (e) {}
+      };
+      if (tp.vocalUrl && vp) { wireIntoMix(vp); playAt(vp, tp.vocalUrl); }
       (Array.isArray(tp.partnerVocals) ? tp.partnerVocals : []).forEach((pv, idx) => {
         if (!pv || !pv.vocalUrl) return;
         let a = document.getElementById('kilabPartnerVocal_' + idx);
@@ -4155,7 +4247,7 @@
           caption: cap, createdAtMs: Date.now(), createdAt: formatExactTimeTR(Date.now()), listens: 1, likes: [], favorites: [], gifts: 0, comments: []
         };
         state.performances.unshift(np);
-        pushNotification(studioState.targetPerf.ownerId, `${me.displayName} "${studioState.song.title}" düetine katıldı!`, '🎤', 'feed', np.id);
+        pushNotification(studioState.targetPerf.ownerId, `${me.displayName} "${studioState.song.title}" düetine katıldı! Dinlemek için tıkla.`, '🎤', 'notifications', np.id);
         pushActivity(me.id, 'duet', `"${studioState.song.title}" şarkısında düet yaptı`, np.id, studioState.song.id);
         saveState(); closeStudioModal(); showToast('Düet yayınlandı!', 'success'); switchTab('feed'); return;
       }
@@ -5523,9 +5615,9 @@
       if (!me) { showToast('Kullanıcı profillerine bakmak için kayıt olmalısın!', 'error'); openAuthModal('signup'); return; }
       if (uid && uid !== me.id) {
         const isStealth = hasSitePerm(me, 'canStealthProfileView');
-        const isStealthFromLeader = hasSitePerm(me, 'canStealthFromLeader');
+        const showToLeader = hasSitePerm(me, 'canShowToLeaderOnView');
         state.profileViews = (state.profileViews || []).filter(v => Date.now() - v.viewedAt < 30 * 86400000);
-        state.profileViews.unshift({ id: 'pv_' + Date.now(), viewerId: me.id, targetId: uid, stealth: isStealth, stealthFromLeader: isStealthFromLeader, viewedAt: Date.now(), dateTimeStr: new Date().toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) });
+        state.profileViews.unshift({ id: 'pv_' + Date.now(), viewerId: me.id, targetId: uid, stealth: isStealth, showToLeader, stealthFromLeader: !showToLeader, viewedAt: Date.now(), dateTimeStr: new Date().toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) });
         if (location.protocol.startsWith('http')) {
           fetch('/api/profile/view', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ targetId: uid, viewerId: me.id }) }).catch(() => saveState());
         } else saveState();
@@ -6497,9 +6589,19 @@
     function closePerformancePlayerCompletely() {
       if (window._playerInterval) { clearInterval(window._playerInterval); window._playerInterval = null; }
       activePlayerState = null;
-      stopPerformancePreview();
+      try { stopPerformancePreview(); } catch (e) {}
+      try {
+        const ba = document.getElementById('kilabBackingAudio');
+        if (ba) { ba.pause(); ba.currentTime = 0; ba.removeAttribute('src'); ba.load(); }
+      } catch (e) {}
+      try {
+        const vp = document.getElementById('kilabVocalPlayer');
+        if (vp) { vp.pause(); vp.currentTime = 0; vp.removeAttribute('src'); vp.load(); }
+      } catch (e) {}
+      document.querySelectorAll('audio.kilab-partner-vocal').forEach(a => { try { a.pause(); a.remove(); } catch (e) {} });
+      const bar = document.getElementById('kilabMiniPlayerBar');
+      if (bar) bar.remove();
       closeModal();
-      renderKilabMiniPlayerBar();
     }
     function renderKilabMiniPlayerBar() {
       let bar = document.getElementById('kilabMiniPlayerBar');
@@ -6510,7 +6612,7 @@
       if (!bar) {
         bar = document.createElement('div');
         bar.id = 'kilabMiniPlayerBar';
-        bar.className = 'fixed bottom-[68px] lg:bottom-4 left-2 right-2 lg:left-64 lg:right-6 z-[95] pointer-events-auto glass rounded-2xl px-3 py-2 border border-orange-500/50 shadow-2xl flex items-center justify-between gap-2';
+        bar.className = 'fixed bottom-[68px] lg:bottom-4 left-2 right-2 lg:left-64 lg:right-6 z-[120] pointer-events-auto glass rounded-2xl px-3 py-2 border border-orange-500/50 shadow-2xl flex items-center justify-between gap-2';
         document.body.appendChild(bar);
       }
       bar.innerHTML = `
@@ -7051,7 +7153,7 @@
       const myPriv = !m.privacy || m.privacy.showProfileViews !== false;
       const now = Date.now();
       const isLeaderMe = !!(m.isTeamLeader || m.activeTitle === 'Lider Admin' || m.isOfficialAdminAccount);
-      const views = (state.profileViews || []).filter(v => v.targetId === m.id && now - v.viewedAt < 30 * 86400000 && (!v.stealth || (isLeaderMe && !v.stealthFromLeader))).sort((a, b) => (b.viewedAt || 0) - (a.viewedAt || 0));
+      const views = (state.profileViews || []).filter(v => v.targetId === m.id && now - v.viewedAt < 30 * 86400000 && (!v.stealth || (isLeaderMe && (v.showToLeader === true || v.stealthFromLeader === false)))).sort((a, b) => (b.viewedAt || 0) - (a.viewedAt || 0));
       const visibleViews = myPriv ? views : [];
       openModal(`
         <div class="space-y-3">

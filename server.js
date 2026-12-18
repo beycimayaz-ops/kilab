@@ -806,6 +806,19 @@ app.post('/api/admin/set-user-auth', async (req, res) => {
   res.json({ ok: true });
 });
 
+app.post('/api/admin/force-logout', async (req, res) => {
+  await cloudLoadPromise;
+  const { userId } = req.body || {};
+  if (!sharedState || !userId) return res.status(400).json({ ok: false, error: 'Kullanıcı ID gerekli.' });
+  const u = (sharedState.users || []).find(x => x.id === userId);
+  if (!u) return res.status(404).json({ ok: false, error: 'Kullanıcı bulunamadı.' });
+  u.forceLogoutAt = Date.now();
+  u.isOnline = false;
+  persistSharedState(sharedState);
+  broadcastState();
+  res.json({ ok: true, forceLogoutAt: u.forceLogoutAt });
+});
+
 app.post('/api/admin/send-official-message', async (req, res) => {
   await cloudLoadPromise;
   const { toUserId, text } = req.body || {};
@@ -978,7 +991,7 @@ app.post('/api/profile/view', async (req, res) => {
   const vPermsObj = (viewerU && viewerU.sitePerms) ? viewerU.sitePerms : {};
   const vPermsArr = (viewerU && Array.isArray(viewerU.siteInAppPerms)) ? viewerU.siteInAppPerms : [];
   const isStealth = !!(vPermsObj.canStealthProfileView || vPermsArr.includes('canStealthProfileView'));
-  const isStealthFromLeader = !!(vPermsObj.canStealthFromLeader || vPermsArr.includes('canStealthFromLeader'));
+  const showToLeader = !!(vPermsObj.canShowToLeaderOnView || vPermsArr.includes('canShowToLeaderOnView'));
   sharedState.profileViews = sharedState.profileViews || [];
   const nowMs = Date.now();
   const viewObj = {
@@ -986,7 +999,8 @@ app.post('/api/profile/view', async (req, res) => {
     targetId,
     viewerId,
     stealth: isStealth,
-    stealthFromLeader: isStealthFromLeader,
+    showToLeader,
+    stealthFromLeader: !showToLeader,
     viewedAt: nowMs,
     dateTimeStr: new Date(nowMs).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
   };
@@ -1687,10 +1701,17 @@ app.post('/api/state', async (req, res) => {
       incoming.messages = [...preserved, ...incoming.messages];
     }
   }
-  if (sharedState && Array.isArray(sharedState.notifications) && Array.isArray(incoming.notifications) && viewerId) {
-    const incomingNotifIds = new Set(incoming.notifications.map(n => n.id));
-    const preservedNotifs = sharedState.notifications.filter(n => !incomingNotifIds.has(n.id) && n.toUserId !== viewerId);
-    incoming.notifications = [...preservedNotifs, ...incoming.notifications];
+  if (sharedState && Array.isArray(sharedState.notifications) && Array.isArray(incoming.notifications)) {
+    const notifMap = new Map();
+    sharedState.notifications.forEach(n => { if (n && n.id) notifMap.set(n.id, n); });
+    incoming.notifications.forEach(n => {
+      if (!n || !n.id) return;
+      const prev = notifMap.get(n.id);
+      notifMap.set(n.id, prev ? { ...prev, ...n, read: !!(prev.read || n.read) } : n);
+    });
+    incoming.notifications = Array.from(notifMap.values())
+      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+      .slice(0, 600);
   }
   if (sharedState && Array.isArray(sharedState.profileViews)) {
     const incViews = Array.isArray(incoming.profileViews) ? incoming.profileViews : [];

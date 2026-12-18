@@ -289,6 +289,7 @@ function buildCloudSafePayload(st) {
     notifications: (st.notifications || []).slice(0, 80),
     activities: (st.activities || []).slice(0, 60),
     profileViews: (st.profileViews || []).slice(0, 300),
+    maintenanceMode: st.maintenanceMode || { active: false, message: 'Şu an da sitemiz güncelleniyor, en kısa sürede hizmete devam edecektir.' },
     users: slimUsers(true)
   };
   raw = JSON.stringify(slim);
@@ -301,6 +302,7 @@ function buildCloudSafePayload(st) {
     notifications: (st.notifications || []).slice(0, 30),
     activities: (st.activities || []).slice(0, 20),
     profileViews: (st.profileViews || []).slice(0, 150),
+    maintenanceMode: st.maintenanceMode || { active: false, message: 'Şu an da sitemiz güncelleniyor, en kısa sürede hizmete devam edecektir.' },
     users: slimUsers(false)
   };
   raw = JSON.stringify(slim);
@@ -315,6 +317,7 @@ function buildCloudSafePayload(st) {
     activities: [],
     voiceRooms: [],
     profileViews: (st.profileViews || []).slice(0, 80),
+    maintenanceMode: st.maintenanceMode || { active: false, message: 'Şu an da sitemiz güncelleniyor, en kısa sürede hizmete devam edecektir.' },
     reports: (st.reports || []).slice(0, 60),
     users: slimUsers(false)
   };
@@ -1694,6 +1697,33 @@ app.post('/api/state', async (req, res) => {
     }
   }
 
+  // Kullanıcı bazlı sohbet silme zamanlarını (clearedThreadAt) en yüksek zaman damgasıyla koru
+  if (sharedState && Array.isArray(sharedState.users) && Array.isArray(incoming.users)) {
+    const prevClearMap = new Map();
+    sharedState.users.forEach(u => {
+      if (u && u.id && u.clearedThreadAt && typeof u.clearedThreadAt === 'object') {
+        prevClearMap.set(u.id, u.clearedThreadAt);
+      }
+    });
+    incoming.users.forEach(u => {
+      if (!u || !u.id) return;
+      const prevC = prevClearMap.get(u.id) || {};
+      const incC = (u.clearedThreadAt && typeof u.clearedThreadAt === 'object') ? u.clearedThreadAt : {};
+      const mergedC = { ...prevC };
+      Object.keys(incC).forEach(k => {
+        const val = Number(incC[k] || 0);
+        if (val > Number(mergedC[k] || 0)) mergedC[k] = val;
+      });
+      if (Object.keys(mergedC).length) u.clearedThreadAt = mergedC;
+    });
+  }
+  // Bakım modu: admin günceller, normal istemciler mevcut değeri asla ezmez
+  if (sharedState && !fromAdmin) {
+    if (sharedState.maintenanceMode) incoming.maintenanceMode = sharedState.maintenanceMode;
+  } else if (incoming && !incoming.maintenanceMode && sharedState && sharedState.maintenanceMode) {
+    incoming.maintenanceMode = sharedState.maintenanceMode;
+  }
+
   // Mesajları, bildirimleri, profil ziyaretlerini ve şikayetleri asla diğer kullanıcıların verisini ezmeden birleştir
   if (sharedState && Array.isArray(sharedState.messages) && Array.isArray(incoming.messages)) {
     const incomingIds = new Set(incoming.messages.map(m => m.id));
@@ -1755,7 +1785,10 @@ app.post('/api/state', async (req, res) => {
 
   // Şarkıları, performansları (beğeni/yorum/vokal dahil), canlı yayınları ve sesli odaları koruyarak birleştir
   if (sharedState && !fromAdmin) {
-    const delSongSet = new Set(sharedState.deletedSongIds || []);
+    const delSongSet = new Set([
+      ...(Array.isArray(sharedState.deletedSongIds) ? sharedState.deletedSongIds : []),
+      ...(Array.isArray(incoming.deletedSongIds) ? incoming.deletedSongIds : [])
+    ].filter(Boolean));
     if (Array.isArray(sharedState.songs)) {
       const incSongs = (Array.isArray(incoming.songs) ? incoming.songs : []).filter(s => s && s.id && !delSongSet.has(s.id));
       const incSongIds = new Set(incSongs.map(s => s.id));
@@ -1917,6 +1950,16 @@ wss.on('connection', (ws) => {
         return;
       }
 
+      if (msg.type === 'mic2-state-updated' && msg.roomId && sharedState && Array.isArray(sharedState.liveRooms)) {
+        const lr = sharedState.liveRooms.find(x => x.id === msg.roomId);
+        if (lr) {
+          if (msg.mic2UserId !== undefined) lr.mic2UserId = msg.mic2UserId;
+          if (Array.isArray(msg.mic2Invites)) lr.mic2Invites = msg.mic2Invites;
+          if (Array.isArray(msg.mic2PendingRequests)) lr.mic2PendingRequests = msg.mic2PendingRequests;
+          if (Array.isArray(msg.micQueue)) lr.micQueue = msg.micQueue;
+          persistSharedState(sharedState);
+        }
+      }
       if (msg.type === 'sync-playback' && currentRoom && currentRoom.startsWith('live_') && sharedState && Array.isArray(sharedState.liveRooms)) {
         const lid = currentRoom.slice(5);
         const lr = sharedState.liveRooms.find(x => x.id === lid);

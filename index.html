@@ -1920,35 +1920,73 @@
               _nextPreloadEl.preload = 'auto';
               _nextPreloadEl.playsInline = true;
               _nextPreloadEl.setAttribute('playsinline', '');
+              _nextPreloadEl.setAttribute('webkit-playsinline', '');
               if (/^https?:\/\//i.test(preUrl)) _nextPreloadEl.crossOrigin = 'anonymous';
               _nextPreloadEl.src = preUrl;
-              _nextPreloadEl.volume = el.volume;
+              const _ownerMixLevel = (studioState && studioState.targetPerf && typeof studioState.targetPerf.musicVolume === 'number')
+                ? Math.max(0.05, Math.min(1.0, studioState.targetPerf.musicVolume))
+                : 0.85;
               document.body.appendChild(_nextPreloadEl);
-              try { _nextPreloadEl.load(); } catch (e) {}
-              const _syncSeekNext = () => {
-                if (_nextPreloadEl && isFinite(el.duration) && el.duration > 0 && _nextPreloadEl.readyState >= 1) {
-                  if (el.duration < (_nextPreloadEl.duration || 9999) - 0.3) {
-                    try { _nextPreloadEl.currentTime = el.duration; } catch (e) {}
-                  }
+              let _nextGain = null;
+              if (ctx && this.musicGain) {
+                try {
+                  _nextGain = ctx.createGain();
+                  _nextGain.gain.value = 0;
+                  const nextSrc = ctx.createMediaElementSource(_nextPreloadEl);
+                  nextSrc.connect(_nextGain);
+                  _nextGain.connect(this.musicGain);
+                  _nextPreloadEl._kilabGainWired = true;
+                  _nextPreloadEl.volume = 1.0;
+                } catch (e) {
+                  _nextPreloadEl.volume = 0;
                 }
+              } else {
+                _nextPreloadEl.volume = 0;
+              }
+              const _startSyncedNext = () => {
+                if (!_nextPreloadEl || el.paused) return;
+                try {
+                  if (Math.abs((_nextPreloadEl.currentTime || 0) - (el.currentTime || 0)) > 0.08) {
+                    _nextPreloadEl.currentTime = el.currentTime || 0;
+                  }
+                } catch (e) {}
+                _nextPreloadEl.play().catch(() => {});
               };
-              el.addEventListener('loadedmetadata', _syncSeekNext, { once: true });
-              _nextPreloadEl.addEventListener('loadedmetadata', _syncSeekNext, { once: true });
+              el.addEventListener('play', _startSyncedNext);
+              el.addEventListener('pause', () => {
+                if (!el._kilabSwitchedToFullBacking && _nextPreloadEl) {
+                  try { _nextPreloadEl.pause(); } catch (e) {}
+                }
+              });
+              try { _nextPreloadEl.load(); } catch (e) {}
               window._kilabSeamlessTimer = setInterval(() => {
-                if (!el || el._kilabSwitchedToFullBacking || el.paused || !isFinite(el.duration) || el.duration <= 0) return;
+                if (!el || el._kilabSwitchedToFullBacking || !_nextPreloadEl) return;
+                if (el.paused) return;
+                // Keep preloaded full track playing silently in exact lockstep with mixUrl
+                if (_nextPreloadEl.paused) {
+                  _startSyncedNext();
+                } else if (isFinite(_nextPreloadEl.duration) && Math.abs(_nextPreloadEl.currentTime - el.currentTime) > 0.06 && el.duration - el.currentTime > 0.3) {
+                  try { _nextPreloadEl.currentTime = el.currentTime; } catch (e) {}
+                }
+                if (!isFinite(el.duration) || el.duration <= 0) return;
                 const rem = el.duration - el.currentTime;
-                if (rem <= 0.09) {
+                if (rem <= 0.14) {
                   el._kilabSwitchedToFullBacking = true;
                   if (window._kilabSeamlessTimer) { clearInterval(window._kilabSeamlessTimer); window._kilabSeamlessTimer = null; }
-                  if (_nextPreloadEl && isFinite(_nextPreloadEl.duration) && el.duration < _nextPreloadEl.duration - 0.3) {
-                    try {
-                      _nextPreloadEl.volume = Math.max(0, Math.min(1, AudioEngine.musicVolume));
-                      if (Math.abs(_nextPreloadEl.currentTime - el.duration) > 0.15) _nextPreloadEl.currentTime = el.duration;
-                      _nextPreloadEl.play().catch(() => {});
-                    } catch (e) {}
+                  if (isFinite(_nextPreloadEl.duration) && el.duration < _nextPreloadEl.duration - 0.25) {
+                    const fadeSec = 0.08;
+                    if (_nextGain && ctx) {
+                      const nowT = ctx.currentTime;
+                      _nextGain.gain.cancelScheduledValues(nowT);
+                      _nextGain.gain.setValueAtTime(0, nowT);
+                      _nextGain.gain.linearRampToValueAtTime(_ownerMixLevel, nowT + fadeSec);
+                    } else {
+                      _nextPreloadEl.volume = Math.max(0, Math.min(1, AudioEngine.musicVolume * _ownerMixLevel));
+                    }
+                    try { _nextPreloadEl.play().catch(() => {}); } catch (e) {}
                   }
                 }
-              }, 25);
+              }, 20);
             }
           }
           el.onended = () => {

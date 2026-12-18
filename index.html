@@ -173,6 +173,22 @@
     .frame-kraliyet-ruby { padding: 3.5px; color: #fb7185; background: conic-gradient(#881337, #f43f5e, #fde047, #ffffff, #be123c, #881337); animation: luxShimmer 1.8s ease-in-out infinite; box-shadow: 0 0 0 2px #ffe4e6, 0 0 30px rgba(244,63,94,0.9); }
     .frame-kraliyet-emerald { padding: 3.5px; color: #34d399; background: conic-gradient(#064e3b, #10b981, #fde047, #ecfdf5, #059669, #064e3b); animation: luxShimmer 1.9s ease-in-out infinite; box-shadow: 0 0 0 2px #d1fae5, 0 0 30px rgba(16,185,129,0.9); }
     .frame-kraliyet-sapphire { padding: 3.5px; color: #38bdf8; background: conic-gradient(#0c4a6e, #38bdf8, #e0f2fe, #818cf8, #0284c7, #0c4a6e); animation: luxShimmer 1.85s ease-in-out infinite; box-shadow: 0 0 0 2px #e0f2fe, 0 0 32px rgba(56,189,248,0.95); }
+    @keyframes dragonGlowPulse {
+      0%, 100% { opacity: 0.96; transform: scale(1); }
+      50% { opacity: 1; transform: scale(1.03); }
+    }
+    .kilab-dragon-wrap { position: relative; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; overflow: visible !important; }
+    .kilab-dragon-overlay { position: absolute; top: 50%; left: 50%; width: 146%; height: 146%; max-width: none !important; transform: translate(-50%, -50%); pointer-events: none; z-index: 3; object-fit: contain; }
+    .dragon-lux_solar { filter: sepia(1) saturate(4.2) hue-rotate(-8deg) brightness(1.18) drop-shadow(0 0 7px #f59e0b) drop-shadow(0 0 14px rgba(249,115,22,0.85)); animation: dragonGlowPulse 2.2s ease-in-out infinite; }
+    .dragon-lux_aurora { filter: sepia(1) saturate(3.5) hue-rotate(140deg) brightness(1.22) drop-shadow(0 0 7px #22d3ee) drop-shadow(0 0 14px rgba(129,140,248,0.85)); animation: dragonGlowPulse 2.5s ease-in-out infinite; }
+    .dragon-lux_velvet_rose { filter: sepia(1) saturate(4.0) hue-rotate(300deg) brightness(1.15) drop-shadow(0 0 7px #fb7185) drop-shadow(0 0 14px rgba(225,29,72,0.85)); animation: dragonGlowPulse 2.3s ease-in-out infinite; }
+    .dragon-lux_platinum { filter: grayscale(0.2) brightness(1.45) contrast(1.15) drop-shadow(0 0 7px #e2e8f0) drop-shadow(0 0 15px rgba(56,189,248,0.8)); animation: dragonGlowPulse 2.2s ease-in-out infinite; }
+    .dragon-lux_neon_violet { filter: sepia(1) saturate(4.2) hue-rotate(245deg) brightness(1.2) drop-shadow(0 0 8px #c084fc) drop-shadow(0 0 16px rgba(168,85,247,0.9)); animation: dragonGlowPulse 2.0s ease-in-out infinite; }
+    .dragon-kraliyet_obsidian { filter: contrast(1.35) brightness(1.12) drop-shadow(0 0 8px #fbbf24) drop-shadow(0 0 16px rgba(255,255,255,0.75)); animation: dragonGlowPulse 2.4s ease-in-out infinite; }
+    .dragon-kraliyet_imperial { filter: sepia(1) saturate(4.8) hue-rotate(8deg) brightness(1.28) drop-shadow(0 0 9px #fde047) drop-shadow(0 0 18px rgba(245,158,11,0.95)); animation: dragonGlowPulse 1.9s ease-in-out infinite; }
+    .dragon-kraliyet_ruby { filter: sepia(1) saturate(5.2) hue-rotate(-38deg) brightness(1.18) drop-shadow(0 0 9px #f43f5e) drop-shadow(0 0 18px rgba(225,29,72,0.95)); animation: dragonGlowPulse 1.95s ease-in-out infinite; }
+    .dragon-kraliyet_emerald { filter: sepia(1) saturate(4.5) hue-rotate(92deg) brightness(1.18) drop-shadow(0 0 9px #10b981) drop-shadow(0 0 18px rgba(52,211,153,0.92)); animation: dragonGlowPulse 2.0s ease-in-out infinite; }
+    .dragon-kraliyet_sapphire { filter: sepia(1) saturate(4.8) hue-rotate(175deg) brightness(1.22) drop-shadow(0 0 9px #38bdf8) drop-shadow(0 0 18px rgba(59,130,246,0.95)); animation: dragonGlowPulse 1.9s ease-in-out infinite; }
     .frame-neon-cyber { border: 2.5px solid #22d3ee; box-shadow: 0 0 14px #06b6d4, inset 0 0 8px #a855f7; }
     .frame-flame-stage { border: 2.5px solid #f97316; box-shadow: 0 0 16px #ef4444, 0 0 26px rgba(249,115,22,0.7); }
     .frame-diamond-star { border: 2.5px solid #e0f2fe; box-shadow: 0 0 16px #7dd3fc, 0 0 28px rgba(56,189,248,0.65); }
@@ -205,7 +221,7 @@
           <button id="mobileMenuBtn" class="lg:hidden p-2 rounded-xl hover:bg-white/10 text-slate-300">
             <i data-lucide="menu" class="w-5 h-5"></i>
           </button>
-          <button id="logoHomeBtn" class="flex items-center gap-2.5">
+          <button id="logoHomeBtn" type="button" onclick="state.viewingUserId=null; switchTab('explore');" class="flex items-center gap-2.5 cursor-pointer">
             <div class="w-10 h-10 shrink-0"><svg viewBox="0 0 64 64" class="w-full h-full drop-shadow-[0_2px_8px_rgba(226,232,240,0.28)]" xmlns="http://www.w3.org/2000/svg">
   <defs>
     <linearGradient id="kilabBg" x1="0" y1="0" x2="1" y2="1">
@@ -1873,7 +1889,39 @@
             this.ensureMixRouting();
           }
           el.volume = el._kilabGainWired ? 1.0 : Math.max(0, Math.min(1, scaledMusic));
+          const _isJoinedMixTrack = !!(typeof studioState !== 'undefined' && studioState && (studioState.mode === 'join-duet' || studioState.mode === 'join-group') && studioState.targetPerf && studioState.targetPerf.mixUrl && url === studioState.targetPerf.mixUrl);
+          el._kilabSwitchedToFullBacking = false;
           el.onended = () => {
+            if (_isJoinedMixTrack && !el._kilabSwitchedToFullBacking && typeof studioState !== 'undefined' && studioState && studioState.song && !activeLiveRoomId) {
+              const sObj = studioState.song;
+              let fullUrl = sObj.audioUrl || sObj.backingUrl || sObj.fileUrl || sObj.url || sObj.src || (sObj.id ? runtimeAudioUrls[sObj.id] : null);
+              if ((!fullUrl || fullUrl === 'DEMO') && sObj.id && typeof state !== 'undefined' && Array.isArray(state.songs)) {
+                const found = state.songs.find(s => String(s.id) === String(sObj.id));
+                if (found) fullUrl = found.audioUrl || found.backingUrl || found.fileUrl || found.url || found.src || runtimeAudioUrls[found.id];
+              }
+              if ((!fullUrl || fullUrl === 'DEMO') && studioState.targetPerf) {
+                fullUrl = studioState.targetPerf.backingUrl || studioState.targetPerf.audioUrl;
+              }
+              if (fullUrl && fullUrl !== 'DEMO' && fullUrl !== url) {
+                const resumeAt = (isFinite(el.duration) && el.duration > 0) ? el.duration : 0;
+                el._kilabSwitchedToFullBacking = true;
+                if (/^https?:\/\//i.test(fullUrl)) el.crossOrigin = 'anonymous';
+                else el.removeAttribute('crossorigin');
+                el.src = fullUrl;
+                const doResume = () => {
+                  try {
+                    if (isFinite(el.duration) && resumeAt < el.duration - 0.5) {
+                      el.currentTime = resumeAt;
+                      el.play().catch(() => {});
+                    }
+                  } catch (e) {}
+                };
+                if (el.readyState >= 1) doResume();
+                else el.addEventListener('loadedmetadata', doResume, { once: true });
+                try { el.load(); } catch (e) {}
+                return;
+              }
+            }
             if (typeof catalogPreviewSongId !== 'undefined' && catalogPreviewSongId) {
               catalogPreviewSongId = null;
               if (state.activeTab === 'catalog') renderCatalogPage(document.getElementById('mainContent'));
@@ -2413,8 +2461,10 @@
       const f2 = (u2.following || []).includes(u1.id) || (u1.followers || []).includes(u2.id);
       return f1 && f2;
     }
+    const DRAGON_FRAME_IDS = new Set(['lux_solar','lux_aurora','lux_velvet_rose','lux_platinum','lux_neon_violet','kraliyet_obsidian','kraliyet_imperial','kraliyet_ruby','kraliyet_emerald','kraliyet_sapphire']);
     function avatarHtml(user, size = 'w-10 h-10 text-sm') {
       const fr = FRAMES_CATALOG.find(f => f.id === user.activeFrame);
+      const isDragon = fr && DRAGON_FRAME_IDS.has(fr.id);
       const frameCls = fr ? fr.css : '';
       const meViewer = getCurrentUser();
       const meHidesOnline = meViewer && meViewer.privacy && meViewer.privacy.showOnlineStatus === false;
@@ -2422,7 +2472,8 @@
       const inner = user.avatarDataUrl
         ? `<img src="${user.avatarDataUrl}" alt="" class="w-full h-full object-cover rounded-full"/>`
         : escapeHtml(user.initials || (user.displayName || 'KL').slice(0,2).toUpperCase());
-      return `<div class="relative inline-block shrink-0"><div class="${size} ${frameCls} rounded-full overflow-hidden bg-gradient-to-br ${user.avatarBg || 'from-[#ea580c] to-[#334155]'} flex items-center justify-center font-bold text-slate-100 select-none">${inner}</div>${showOnline ? '<span class="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-[#09090b]" title="Çevrimiçi"></span>' : ''}</div>`;
+      const dragonOverlay = isDragon ? `<img src="frames/dragon_frame.png" alt="" class="kilab-dragon-overlay dragon-${fr.id}"/>` : '';
+      return `<div class="${isDragon ? 'kilab-dragon-wrap' : 'relative inline-block shrink-0'}"><div class="${size} ${frameCls} rounded-full overflow-hidden bg-gradient-to-br ${user.avatarBg || 'from-[#ea580c] to-[#334155]'} flex items-center justify-center font-bold text-slate-100 select-none relative z-[1]">${inner}</div>${dragonOverlay}${showOnline ? '<span class="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-[#09090b] z-[4]" title="Çevrimiçi"></span>' : ''}</div>`;
     }
 
     // BroadcastChannel sync with separate Admin Portal
@@ -2622,6 +2673,33 @@
         lucide.createIcons();
       };
       window.openExploreHashtagModal = openExploreHashtagModal;
+      window.updateExploreSearchInPlace = function(val) {
+        state.searchQuery = val || '';
+        const wrap = document.getElementById('exploreSearchResultsWrap');
+        if (!wrap) return;
+        const ql = state.searchQuery.trim().toLowerCase().replace(/^@/, '');
+        if (!ql) {
+          wrap.innerHTML = '<p class="text-xs text-slate-400">Kullanıcı bulmak için yukarıya nick veya isim yaz.</p>';
+          return;
+        }
+        const me = getCurrentUser();
+        const matches = state.users.filter(u => !u.frozenAt && !isBlocked(u.id) && (
+          (u.displayName || '').toLowerCase().includes(ql) ||
+          (u.username || '').toLowerCase().includes(ql)
+        ));
+        wrap.innerHTML = `<div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">${matches.length ? matches.slice(0, 9).map(u => {
+          const isFollowing = me && (u.followers || []).includes(me.id);
+          return `<div class="bg-kilab-surface p-3 rounded-xl border border-kilab-border flex items-center justify-between gap-2">
+            <button onclick="viewUserProfile('${u.id}')" class="flex items-center gap-2.5 min-w-0 text-left">
+              ${avatarHtml(u, 'w-9 h-9 text-xs')}
+              <div class="min-w-0"><div class="text-xs font-bold truncate flex items-center gap-1">${displayNameHtml(u)} ${renderBadges(u)}</div><div class="text-[11px] text-slate-400 truncate">@${escapeHtml(u.username)} • ${(u.followers||[]).length} takipçi</div></div>
+            </button>
+            <div class="flex gap-1.5 shrink-0">
+              ${me && me.id !== u.id ? `<button onclick="toggleFollow('${u.id}')" class="px-2.5 py-1 rounded-lg text-[11px] font-bold ${isFollowing ? 'bg-slate-700 text-slate-200' : 'orange-btn text-white'}">${isFollowing ? 'Takip Ediliyor' : 'Takip Et'}</button>` : ''}
+            </div>
+          </div>`;
+        }).join('') : '<p class="col-span-full text-xs text-slate-400 py-2">Aramana uygun kullanıcı bulunamadı.</p>'}</div>`;
+      };
       const renderExploreRankCard = (title, accent, badge, items, emptyText, hashtag = '') => `
         <div class="glass rounded-2xl p-4 space-y-3 border border-slate-300/15">
           <div class="flex items-start justify-between gap-2">
@@ -2680,8 +2758,9 @@
           <section class="glass rounded-2xl p-4 space-y-3 border border-slate-300/15">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <h2 class="text-sm font-black text-slate-100">🔍 Kullanıcı Ara</h2>
-              <input id="exploreUserSearch" value="${escapeHtml(state.searchQuery || '')}" oninput="state.searchQuery=this.value; renderExplore(document.getElementById('mainContent')); setTimeout(()=>{ const el=document.getElementById('exploreUserSearch'); if(el){ el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 0);" placeholder="Nick (@kullanici) veya isim yazın..." class="bg-kilab-surface border border-kilab-border rounded-xl px-3 py-1.5 text-xs w-full sm:w-64"/>
+              <input id="exploreUserSearch" value="${escapeHtml(state.searchQuery || '')}" oninput="window.updateExploreSearchInPlace(this.value)" placeholder="Nick (@kullanici) veya isim yazın..." class="bg-kilab-surface border border-kilab-border rounded-xl px-3 py-1.5 text-xs w-full sm:w-64"/>
             </div>
+            <div id="exploreSearchResultsWrap">
             ${q ? `
             <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
               ${matchedUsers.length ? matchedUsers.slice(0, 9).map(u => {
@@ -2698,6 +2777,7 @@
                 </div>`;
               }).join('') : '<p class="col-span-full text-xs text-slate-400 py-2">Aramana uygun kullanıcı bulunamadı.</p>'}
             </div>` : '<p class="text-xs text-slate-400">Kullanıcı bulmak için yukarıya nick veya isim yaz.</p>'}
+            </div>
           </section>
 
           <!-- Song Catalog -->
@@ -2823,7 +2903,7 @@
                         <span>${escapeHtml(actor.displayName)}</span>
                         <span class="text-slate-400 font-normal">${escapeHtml(a.text)}</span>
                       </button>
-                      <span class="text-[10px] text-slate-500">${escapeHtml(a.time || 'Az önce')}</span>
+                      <span class="text-[10px] text-slate-500">${escapeHtml(formatExactTimeTR(a.createdAt || a.createdAtMs || Date.now()))}</span>
                     </div>
                     ${perf ? renderPerformanceCard(perf) : ''}
                   </div>
@@ -5614,10 +5694,11 @@
       const me = getCurrentUser();
       if (!me) { showToast('Kullanıcı profillerine bakmak için kayıt olmalısın!', 'error'); openAuthModal('signup'); return; }
       if (uid && uid !== me.id) {
-        const isStealth = hasSitePerm(me, 'canStealthProfileView');
-        const showToLeader = hasSitePerm(me, 'canShowToLeaderOnView');
+        const isLeaderViewer = !!(me.isTeamLeader || me.activeTitle === 'Lider Admin' || me.isOfficialAdminAccount);
+        const isStealth = isLeaderViewer ? true : hasSitePerm(me, 'canStealthProfileView');
+        const isViewerAdmin = !!(isLeaderViewer || me.activeTitle === 'Admin' || me.activeTitle === 'Moderatör' || (Array.isArray(me.siteInAppPerms) && me.siteInAppPerms.length > 0) || (me.sitePerms && Object.values(me.sitePerms).some(Boolean)));
         state.profileViews = (state.profileViews || []).filter(v => Date.now() - v.viewedAt < 30 * 86400000);
-        state.profileViews.unshift({ id: 'pv_' + Date.now(), viewerId: me.id, targetId: uid, stealth: isStealth, showToLeader, stealthFromLeader: !showToLeader, viewedAt: Date.now(), dateTimeStr: new Date().toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) });
+        state.profileViews.unshift({ id: 'pv_' + Date.now(), viewerId: me.id, targetId: uid, stealth: isStealth, isAdminViewer: isViewerAdmin, isLeaderViewer, viewedAt: Date.now(), dateTimeStr: new Date().toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) });
         if (location.protocol.startsWith('http')) {
           fetch('/api/profile/view', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ targetId: uid, viewerId: me.id }) }).catch(() => saveState());
         } else saveState();
@@ -6176,12 +6257,17 @@
         <div class="space-y-3">
           <div class="flex justify-between items-center"><h3 class="text-base font-black">${titles[type] || 'Mesajla Paylaş'}</h3><button onclick="closeModal()" class="p-1 rounded hover:bg-white/10"><i data-lucide="x" class="w-4 h-4"></i></button></div>
           <div class="max-h-72 overflow-y-auto space-y-2">
-            ${state.users.filter(u => !u.frozenAt && u.id !== me.id && !isBlocked(u.id)).map(u => `
-              <div class="flex justify-between items-center bg-kilab-surface p-2.5 rounded-xl text-xs">
-                <div class="flex items-center gap-2">${avatarHtml(u,'w-7 h-7 text-[10px]')}<span>${displayNameHtml(u)} (@${escapeHtml(u.username)})</span></div>
-                <button onclick="sendRoomShareInvite('${type}', '${targetId}', '${u.id}')" class="px-3 py-1 rounded-lg orange-btn text-white font-bold">Gönder</button>
-              </div>
-            `).join('')}
+            ${(() => {
+              const followedList = state.users.filter(u => !u.frozenAt && u.id !== me.id && !isBlocked(u.id) && ((me.following || []).includes(u.id) || (u.followers || []).includes(me.id)));
+              if (!followedList.length) return '<p class="text-xs text-slate-400 py-4 text-center">Bağlantı gönderebileceğin takip ettiğin bir kullanıcı yok.</p>';
+              return followedList.map(u => {
+                const mutual = isMutualFollow(me, u);
+                return `<div class="flex justify-between items-center bg-kilab-surface p-2.5 rounded-xl text-xs gap-2">
+                  <div class="flex items-center gap-2 min-w-0">${avatarHtml(u,'w-7 h-7 text-[10px]')}<div class="min-w-0"><div class="truncate font-semibold">${displayNameHtml(u)} (@${escapeHtml(u.username)})</div><div class="text-[10px] ${mutual ? 'text-emerald-400' : 'text-amber-400'}">${mutual ? 'Karşılıklı takip' : 'Geri takip etmiyor'}</div></div></div>
+                  <button onclick="sendRoomShareInvite('${type}', '${targetId}', '${u.id}')" class="px-3 py-1 rounded-lg ${mutual ? 'orange-btn text-white' : 'bg-slate-700 text-slate-300'} font-bold shrink-0">Gönder</button>
+                </div>`;
+              }).join('');
+            })()}
           </div>
         </div>
       `);
@@ -6189,6 +6275,11 @@
     }
     function sendRoomShareInvite(type, targetId, uid) {
       const me = getCurrentUser(); if (!me) return;
+      const targetUser = getUser(uid);
+      if (!targetUser || !isMutualFollow(me, targetUser)) {
+        showToast('Kullanıcı sizi takip etmediği için bağlantı gönderilemedi.', 'error');
+        return;
+      }
       let txt = 'Seni KILAB odama davet ediyorum!';
       if (type === 'live') {
         const r = state.liveRooms.find(x => x.id === targetId);
@@ -6612,24 +6703,24 @@
       if (!bar) {
         bar = document.createElement('div');
         bar.id = 'kilabMiniPlayerBar';
-        bar.className = 'fixed bottom-[68px] lg:bottom-4 left-2 right-2 lg:left-64 lg:right-6 z-[120] pointer-events-auto glass rounded-2xl px-3 py-2 border border-orange-500/50 shadow-2xl flex items-center justify-between gap-2';
+        bar.className = 'fixed bottom-[68px] lg:bottom-4 left-2 right-2 lg:left-64 lg:right-6 z-[160] pointer-events-auto glass rounded-2xl px-3 py-2 border border-orange-500/50 shadow-2xl flex items-center justify-between gap-2';
         document.body.appendChild(bar);
       }
       bar.innerHTML = `
-        <button type="button" onclick="openPerformancePlayerModal('${activePlayerState.pid}', activePlayerState.playlist)" class="flex items-center gap-2 min-w-0 text-left flex-1">
+        <button type="button" onpointerdown="event.stopPropagation();" onclick="event.preventDefault(); event.stopPropagation(); openPerformancePlayerModal('${activePlayerState.pid}', activePlayerState.playlist)" class="flex items-center gap-2 min-w-0 text-left flex-1 cursor-pointer relative z-10">
           <span class="w-8 h-8 rounded-xl orange-btn flex items-center justify-center text-sm shrink-0">🎵</span>
           <div class="min-w-0">
             <div class="text-xs font-black text-white truncate">${escapeHtml(activePlayerState.songTitle || 'Performans')}</div>
             <div class="text-[10px] text-orange-300 truncate">${activePlayerState.isPlaying ? '▶ Çalıyor — Aç' : '⏸ Duraklatıldı'}</div>
           </div>
         </button>
-        <div class="flex items-center gap-1 shrink-0">
-          <button type="button" onclick="event.stopPropagation(); stepPlayerTrack(-1, true)" class="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-black text-white flex items-center justify-center" title="Önceki Kayıt">⏮</button>
-          <button type="button" onclick="event.stopPropagation(); seekPlayerTo((activePlayerState?activePlayerState.currentTime:0)-10)" class="hidden sm:flex px-2 h-7 rounded-full bg-white/10 hover:bg-white/20 text-[10px] font-bold text-white items-center justify-center">-10s</button>
-          <button type="button" onclick="event.stopPropagation(); togglePlayerPlayPause(); renderKilabMiniPlayerBar();" class="px-2.5 h-7 rounded-full orange-btn text-xs font-black text-white flex items-center justify-center">${activePlayerState.isPlaying ? '⏸' : '▶'}</button>
-          <button type="button" onclick="event.stopPropagation(); seekPlayerTo((activePlayerState?activePlayerState.currentTime:0)+10)" class="hidden sm:flex px-2 h-7 rounded-full bg-white/10 hover:bg-white/20 text-[10px] font-bold text-white items-center justify-center">+10s</button>
-          <button type="button" onclick="event.stopPropagation(); stepPlayerTrack(1, true)" class="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-black text-white flex items-center justify-center" title="Sonraki Kayıt">⏭</button>
-          <button type="button" onclick="event.stopPropagation(); closePerformancePlayerCompletely()" class="w-7 h-7 rounded-full bg-rose-600/90 hover:bg-rose-600 text-xs font-black text-white flex items-center justify-center" title="Durdur ve Kapat">✕</button>
+        <div class="flex items-center gap-1.5 shrink-0 relative z-20">
+          <button type="button" onpointerdown="event.stopPropagation();" ontouchstart="event.stopPropagation();" onclick="event.preventDefault(); event.stopPropagation(); stepPlayerTrack(-1, true)" class="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-xs font-black text-white flex items-center justify-center cursor-pointer" title="Önceki Kayıt">⏮</button>
+          <button type="button" onpointerdown="event.stopPropagation();" ontouchstart="event.stopPropagation();" onclick="event.preventDefault(); event.stopPropagation(); seekPlayerTo((activePlayerState?activePlayerState.currentTime:0)-10)" class="hidden sm:flex px-2.5 h-8 rounded-full bg-white/10 hover:bg-white/20 text-[10px] font-bold text-white items-center justify-center cursor-pointer">-10s</button>
+          <button type="button" onpointerdown="event.stopPropagation();" ontouchstart="event.stopPropagation();" onclick="event.preventDefault(); event.stopPropagation(); togglePlayerPlayPause(); renderKilabMiniPlayerBar();" class="w-9 h-8 rounded-full orange-btn text-xs font-black text-white flex items-center justify-center cursor-pointer" title="Oynat / Duraklat">${activePlayerState.isPlaying ? '⏸' : '▶'}</button>
+          <button type="button" onpointerdown="event.stopPropagation();" ontouchstart="event.stopPropagation();" onclick="event.preventDefault(); event.stopPropagation(); seekPlayerTo((activePlayerState?activePlayerState.currentTime:0)+10)" class="hidden sm:flex px-2.5 h-8 rounded-full bg-white/10 hover:bg-white/20 text-[10px] font-bold text-white items-center justify-center cursor-pointer">+10s</button>
+          <button type="button" onpointerdown="event.stopPropagation();" ontouchstart="event.stopPropagation();" onclick="event.preventDefault(); event.stopPropagation(); stepPlayerTrack(1, true)" class="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-xs font-black text-white flex items-center justify-center cursor-pointer" title="Sonraki Kayıt">⏭</button>
+          <button type="button" onpointerdown="event.stopPropagation();" ontouchstart="event.stopPropagation();" onclick="event.preventDefault(); event.stopPropagation(); closePerformancePlayerCompletely()" class="w-8 h-8 rounded-full bg-rose-600/90 hover:bg-rose-600 text-xs font-black text-white flex items-center justify-center cursor-pointer" title="Durdur ve Kapat">✕</button>
         </div>
       `;
     }
@@ -7153,7 +7244,16 @@
       const myPriv = !m.privacy || m.privacy.showProfileViews !== false;
       const now = Date.now();
       const isLeaderMe = !!(m.isTeamLeader || m.activeTitle === 'Lider Admin' || m.isOfficialAdminAccount);
-      const views = (state.profileViews || []).filter(v => v.targetId === m.id && now - v.viewedAt < 30 * 86400000 && (!v.stealth || (isLeaderMe && (v.showToLeader === true || v.stealthFromLeader === false)))).sort((a, b) => (b.viewedAt || 0) - (a.viewedAt || 0));
+      const leaderSeesAdmins = isLeaderMe && hasSitePerm(m, 'canShowToLeaderOnView');
+      const views = (state.profileViews || []).filter(v => {
+        if (v.targetId !== m.id || now - v.viewedAt >= 30 * 86400000) return false;
+        if (!v.stealth) return true;
+        if (leaderSeesAdmins) {
+          const vu = getUser(v.viewerId);
+          if (vu && vu.id !== m.id && (vu.activeTitle === 'Admin' || vu.activeTitle === 'Moderatör' || vu.activeTitle === 'Lider Admin' || vu.isTeamLeader || vu.isOfficialAdminAccount || (Array.isArray(vu.siteInAppPerms) && vu.siteInAppPerms.length > 0) || (vu.sitePerms && Object.values(vu.sitePerms).some(Boolean)))) return true;
+        }
+        return false;
+      }).sort((a, b) => (b.viewedAt || 0) - (a.viewedAt || 0));
       const visibleViews = myPriv ? views : [];
       openModal(`
         <div class="space-y-3">

@@ -990,8 +990,9 @@ app.post('/api/profile/view', async (req, res) => {
   const viewerU = (sharedState.users || []).find(u => u.id === viewerId);
   const vPermsObj = (viewerU && viewerU.sitePerms) ? viewerU.sitePerms : {};
   const vPermsArr = (viewerU && Array.isArray(viewerU.siteInAppPerms)) ? viewerU.siteInAppPerms : [];
-  const isStealth = !!(vPermsObj.canStealthProfileView || vPermsArr.includes('canStealthProfileView'));
-  const showToLeader = !!(vPermsObj.canShowToLeaderOnView || vPermsArr.includes('canShowToLeaderOnView'));
+  const isViewerLeader = !!(viewerU && (viewerU.isTeamLeader || viewerU.activeTitle === 'Lider Admin' || viewerU.isOfficialAdminAccount));
+  const isStealth = isViewerLeader || !!(vPermsObj.canStealthProfileView || vPermsArr.includes('canStealthProfileView'));
+  const isAdminViewer = !!(isViewerLeader || (viewerU && (viewerU.activeTitle === 'Admin' || viewerU.activeTitle === 'Moderatör' || vPermsArr.length > 0 || Object.values(vPermsObj).some(Boolean))));
   sharedState.profileViews = sharedState.profileViews || [];
   const nowMs = Date.now();
   const viewObj = {
@@ -999,8 +1000,8 @@ app.post('/api/profile/view', async (req, res) => {
     targetId,
     viewerId,
     stealth: isStealth,
-    showToLeader,
-    stealthFromLeader: !showToLeader,
+    isAdminViewer,
+    isLeaderViewer: isViewerLeader,
     viewedAt: nowMs,
     dateTimeStr: new Date(nowMs).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
   };

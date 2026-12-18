@@ -1953,10 +1953,15 @@ wss.on('connection', (ws) => {
       if (msg.type === 'mic2-state-updated' && msg.roomId && sharedState && Array.isArray(sharedState.liveRooms)) {
         const lr = sharedState.liveRooms.find(x => x.id === msg.roomId);
         if (lr) {
+          if (msg.mic1UserId !== undefined) lr.mic1UserId = msg.mic1UserId;
           if (msg.mic2UserId !== undefined) lr.mic2UserId = msg.mic2UserId;
           if (Array.isArray(msg.mic2Invites)) lr.mic2Invites = msg.mic2Invites;
           if (Array.isArray(msg.mic2PendingRequests)) lr.mic2PendingRequests = msg.mic2PendingRequests;
           if (Array.isArray(msg.micQueue)) lr.micQueue = msg.micQueue;
+          if (msg.sysMsg && msg.sysMsg.id) {
+            lr.messages = lr.messages || [];
+            if (!lr.messages.some(m => m && m.id === msg.sysMsg.id)) lr.messages.push(msg.sysMsg);
+          }
           persistSharedState(sharedState);
         }
       }

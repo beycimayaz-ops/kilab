@@ -367,7 +367,10 @@
       { id: 'pine', name: 'Çam Akustik', desc: 'Sıcak dolgun vokal tınısı', reverb: 0.42, delay: 0.12, eqHigh: 1, eqLow: 6, vipOnly: false },
       { id: 'hall', name: 'Konser Salonu', desc: 'Geniş sahne yankısı', reverb: 0.78, delay: 0.22, eqHigh: 4, eqLow: 3, vipOnly: false },
       { id: 'echo', name: 'Derin Delay / Eko', desc: 'Ritmik belirgin eko', reverb: 0.40, delay: 0.55, eqHigh: 2, eqLow: 0, vipOnly: false },
-      { id: 'superstar', name: 'Süperstar', desc: 'Güçlü bas + parlak tiz', reverb: 0.48, delay: 0.20, eqHigh: 6, eqLow: 6, vipOnly: false }
+      { id: 'superstar', name: 'Süperstar', desc: 'Güçlü bas + parlak tiz', reverb: 0.48, delay: 0.20, eqHigh: 6, eqLow: 6, vipOnly: false },
+      { id: 'arena', name: '🏟️ Dev Arena', desc: 'Geniş stadyum yankısı + derin yayılım', reverb: 0.92, delay: 0.34, eqHigh: 5, eqLow: 4, vipOnly: false },
+      { id: 'dream', name: '🌌 Rüya / Ambient', desc: 'Uçuşan atmosferik uzun eko', reverb: 0.88, delay: 0.48, eqHigh: 6, eqLow: 1, vipOnly: false },
+      { id: 'radio_warm', name: '📻 Sıcak Radyo', desc: 'Dolgun yayın sesi + yumuşak yansıma', reverb: 0.32, delay: 0.16, eqHigh: 3, eqLow: 5, vipOnly: false }
     ];
 
     const GIFT_CATALOG = [
@@ -1312,7 +1315,7 @@
         return this.ctx;
       },
 
-      buildImpulse(ctx, duration = 1.9, decay = 2.8) {
+      buildImpulse(ctx, duration = 3.8, decay = 1.9) {
         const rate = ctx.sampleRate, len = Math.floor(rate * duration);
         const preDelay = Math.floor(rate * 0.014);
         const buf = ctx.createBuffer(2, len, rate);
@@ -1825,11 +1828,11 @@
         this.reverbPct = revPct; this.delayPct = delPct;
         if (!this.ctx || !this.dryGain) return;
         const r = revPct / 100, d = delPct / 100, t = this.ctx.currentTime;
-        this.dryGain.gain.setTargetAtTime(1.0 - r * 0.2, t, 0.04);
-        if (this.reverbGain) this.reverbGain.gain.setTargetAtTime(r * 0.8, t, 0.04);
-        this.wetGain.gain.setTargetAtTime(d * 0.75, t, 0.04);
-        this.delayNode.delayTime.setTargetAtTime(0.08 + d * 0.35, t, 0.04);
-        this.delayFeedback.gain.setTargetAtTime(Math.min(0.6, d * 0.55), t, 0.04);
+        this.dryGain.gain.setTargetAtTime(1.0 - r * 0.18, t, 0.04);
+        if (this.reverbGain) this.reverbGain.gain.setTargetAtTime(r * 0.92, t, 0.04);
+        this.wetGain.gain.setTargetAtTime(d * 0.85, t, 0.04);
+        this.delayNode.delayTime.setTargetAtTime(0.12 + d * 0.42, t, 0.04);
+        this.delayFeedback.gain.setTargetAtTime(Math.min(0.68, d * 0.65), t, 0.04);
       },
 
       resolveBackingUrl(song) {
@@ -2268,10 +2271,15 @@
               if (msg.type === 'mic2-state-updated' && msg.roomId) {
                 const rm = (state.liveRooms || []).find(x => x.id === msg.roomId);
                 if (rm) {
+                  if (msg.mic1UserId !== undefined) rm.mic1UserId = msg.mic1UserId;
                   if (msg.mic2UserId !== undefined) rm.mic2UserId = msg.mic2UserId;
                   if (Array.isArray(msg.mic2Invites)) rm.mic2Invites = msg.mic2Invites;
                   if (Array.isArray(msg.mic2PendingRequests)) rm.mic2PendingRequests = msg.mic2PendingRequests;
                   if (Array.isArray(msg.micQueue)) rm.micQueue = msg.micQueue;
+                  if (msg.sysMsg && msg.sysMsg.id) {
+                    rm.messages = rm.messages || [];
+                    if (!rm.messages.some(m => m && m.id === msg.sysMsg.id)) rm.messages.push(msg.sysMsg);
+                  }
                   if (activeLiveRoomId === msg.roomId) renderLiveRoomModal();
                 }
                 return;
@@ -4584,6 +4592,8 @@
         const isPriv = selectedPrivacy === 'private';
         const maxRoomUid = [...state.liveRooms, ...state.voiceRooms].reduce((mx, x) => Math.max(mx, Number(x.roomUid || 2000000000)), 2000000000);
         const r = { id: 'r' + Date.now(), startedAt: Date.now(), roomUid: String(maxRoomUid + 1), title, isHidden: isPriv, isLocked: isPriv, hostId: me.id, mic1UserId: me.id, mic2UserId: null, micQueue: [], mic2PendingRequests: [], mic2Invites: [], moderators: [], bannedUsers: [], mutedUsers: [], songId: (state.songs[0] && state.songs[0].id) || 'none', viewers: 1, isPlaying: false, currentTime: 0, mic1LocalVolForMic2: 100, mic2LocalVolForMic1: 100, effect: 'pine', messages: [] };
+        r.messages = r.messages || [];
+        r.messages.push({ id: 'lrules_' + Date.now(), isSystemEvent: true, text: '🛡️ Lütfen kurallara uyun ve canlı yayında/sesli sohbet odasında saygılı olun. Aksi takdirde bu hesabınızın kalıcı olarak yasaklanmasına sebep olabilir.', time: 'Şimdi', createdAt: Date.now() });
         state.liveRooms.unshift(r); saveState(); openLiveRoom(r.id);
       };
       lucide.createIcons();
@@ -4644,6 +4654,7 @@
       if (!r.activeParticipants.includes(me.id)) r.activeParticipants.push(me.id);
       r.messages = r.messages || [];
       r.messages.push({ id: 'lj_' + liveJoinedAt, userId: me.id, isSystemEvent: true, text: `@${me.username} canlı yayına katıldı.`, time: 'Şimdi', createdAt: liveJoinedAt });
+      r.messages.push({ id: 'lrules_j_' + liveJoinedAt + '_' + me.id, isSystemEvent: true, text: '🛡️ Lütfen kurallara uyun ve canlı yayında/sesli sohbet odasında saygılı olun. Aksi takdirde bu hesabınızın kalıcı olarak yasaklanmasına sebep olabilir.', time: 'Şimdi', createdAt: liveJoinedAt + 1 });
       if (me.isOfficialAdminAccount) {
         r.adminBannerUntil = Date.now() + 10000;
         r.messages.push({ id: 'la_' + liveJoinedAt, userId: me.id, isSystemAdminNotice: true, text: '⬛✓ Resmi Admin Hesabı odaya geldi!', time: 'Şimdi', createdAt: liveJoinedAt });
@@ -5056,36 +5067,51 @@
       lucide.createIcons();
     }
 
-        function joinMicQueue(rid) {
+        async function joinMicQueue(rid) {
       const r = state.liveRooms.find(x => x.id === rid), me = getCurrentUser(); if (!r || !me) return;
-      if (!r.mic1UserId) { r.mic1UserId = me.id; WebRTCClient.enableMic(); showToast('1. Mikrofon boştu, doğrudan geçtin!', 'success'); }
-      else if (!r.micQueue.includes(me.id)) { r.micQueue.push(me.id); showToast('Mikrofon sırasına eklendin.', 'info'); }
-      saveState(); renderLiveRoomModal();
+      if (!r.mic1UserId) {
+        r.mic1UserId = me.id;
+        const m1 = _pushLiveSysMsg(r, `🎤 ${me.displayName} şu anda 1. mikrofonda!`);
+        _broadcastMic2State(r, m1); saveState(); renderLiveRoomModal();
+        WebRTCClient.unlockAudio();
+        try { await WebRTCClient.enableMic(); } catch (e) { try { await new Promise(res => setTimeout(res, 250)); await WebRTCClient.enableMic(); } catch (e2) {} }
+        showToast('1. Mikrofon boştu, doğrudan geçtin!', 'success');
+      } else if (!r.micQueue.includes(me.id)) {
+        r.micQueue.push(me.id);
+        const mq = _pushLiveSysMsg(r, `🎙️ ${me.displayName} mikrofona bastı!`);
+        _broadcastMic2State(r, mq); saveState(); renderLiveRoomModal();
+        showToast('Mikrofon sırasına eklendin.', 'info');
+      }
     }
-    function takeMic1(rid) {
+    async function takeMic1(rid) {
       const r = state.liveRooms.find(x => x.id === rid), me = getCurrentUser();
       if (!r || !me) return;
       if (r.mic1UserId && r.mic1UserId !== me.id) { showToast('1. Mikrofon şu an dolu!', 'error'); return; }
       r.mic1UserId = me.id;
       r.micQueue = (r.micQueue || []).filter(id => id !== me.id);
       r.updatedAt = Date.now();
+      const m1 = _pushLiveSysMsg(r, `🎤 ${me.displayName} şu anda 1. mikrofonda!`);
+      _broadcastMic2State(r, m1); saveState(); renderLiveRoomModal();
       WebRTCClient.unlockAudio();
-      WebRTCClient.enableMic();
-      saveState(); renderLiveRoomModal();
+      try { await WebRTCClient.enableMic(); } catch (e) { try { await new Promise(res => setTimeout(res, 250)); await WebRTCClient.enableMic(); } catch (e2) {} }
       showToast('1. Mikrofona geçtin!', 'success');
     }
 
     function stepDownMic1(rid) {
       const r = state.liveRooms.find(x => x.id === rid), me = getCurrentUser(); if (!r) return;
       if (me && r.mic1UserId === me.id) WebRTCClient.disableMic();
+      let promoMsg = null;
       if (r.mic2UserId) {
         r.mic1UserId = r.mic2UserId;
         r.mic2UserId = null;
+        promoMsg = _pushLiveSysMsg(r, `🎤 ${getUser(r.mic1UserId).displayName} şu anda 1. mikrofonda!`);
       } else if (r.micQueue && r.micQueue.length) {
         r.mic1UserId = r.micQueue.shift();
+        promoMsg = _pushLiveSysMsg(r, `🎤 ${getUser(r.mic1UserId).displayName} şu anda 1. mikrofonda!`);
       } else {
         r.mic1UserId = null;
       }
+      _broadcastMic2State(r, promoMsg);
       saveState();
       showToast(r.mic1UserId ? `1. Mikrofon boşaldı, (${getUser(r.mic1UserId).displayName}) 1. Mikrofona geçti!` : '1. Mikrofondan inildi.', 'info');
       renderLiveRoomModal();
@@ -5212,6 +5238,8 @@
         if (existing) { showToast('Kendi süresiz sesli odana yönlendiriliyorsun!', 'info'); openVoiceRoom(existing.id); return; }
         const maxRoomUid = [...state.liveRooms, ...state.voiceRooms].reduce((mx, x) => Math.max(mx, Number(x.roomUid || 2000000000)), 2000000000);
         const nv = { id: 'v' + Date.now(), roomUid: String(maxRoomUid + 1), persistent: true, title: `${me.displayName} Sesli Odası`, ownerId: me.id, moderators: [], bannedUsers: [], mutedUsers: [], selfMutedUsers: [], activeParticipants: [me.id], invitedUserIds: [], isLocked: false, isHidden: false, seats: [me.id, null, null, null, null, null, null, null], mutedSeats: [], lockedSeats: [], messages: [] };
+        nv.messages = nv.messages || [];
+        nv.messages.push({ id: 'vrules_' + Date.now(), isSystemEvent: true, text: '🛡️ Lütfen kurallara uyun ve canlı yayında/sesli sohbet odasında saygılı olun. Aksi takdirde bu hesabınızın kalıcı olarak yasaklanmasına sebep olabilir.', time: 'Şimdi', createdAt: Date.now() });
         state.voiceRooms.unshift(nv); saveState(); openVoiceRoom(nv.id);
       };
     }
@@ -5219,6 +5247,7 @@
     function openVoiceRoom(vid) {
       closePerformancePlayerCompletely();
       AudioEngine.applyEffect('flat');
+      if (!AudioEngine.wiredHeadphoneMode) { AudioEngine.monitorEnabled = false; if (AudioEngine.micMonitorGain && AudioEngine.ctx) { try { AudioEngine.micMonitorGain.gain.setTargetAtTime(0, AudioEngine.ctx.currentTime, 0.02); } catch (e) {} } }
       const v = state.voiceRooms.find(x => x.id === vid), me = getCurrentUser();
       if (!me) { showToast('Sesli odalara girmek için kayıt olmalısın!', 'error'); openAuthModal('signup'); return; }
       if (!v) return;
@@ -5587,16 +5616,25 @@
       pushNotification(targetUid, `${me.displayName} seni canlı yayında 2. Mikrofona davet etti!`, '🎙️', 'live');
       saveState(); showToast('2. Mikrofon daveti gönderildi! Karşı tarafın onayı bekleniyor.', 'info'); renderLiveRoomModal();
     }
-    function _broadcastMic2State(r) {
+    function _broadcastMic2State(r, sysMsg = null) {
       if (r && WebRTCClient.ws && WebRTCClient.ws.readyState === 1) {
         WebRTCClient.ws.send(JSON.stringify({
           type: 'mic2-state-updated', roomId: r.id,
+          mic1UserId: r.mic1UserId || null,
           mic2UserId: r.mic2UserId || null,
           mic2Invites: r.mic2Invites || [],
           mic2PendingRequests: r.mic2PendingRequests || [],
-          micQueue: r.micQueue || []
+          micQueue: r.micQueue || [],
+          sysMsg: sysMsg || null
         }));
       }
+    }
+    function _pushLiveSysMsg(r, text) {
+      if (!r) return null;
+      const m = { id: 'lsys_' + Date.now() + '_' + Math.random().toString(36).slice(2,5), isSystemEvent: true, text, time: 'Şimdi', createdAt: Date.now() };
+      r.messages = r.messages || [];
+      r.messages.push(m);
+      return m;
     }
     async function acceptMic2Invite(rid) {
       const r = state.liveRooms.find(x => x.id === rid), me = getCurrentUser();
@@ -5604,7 +5642,8 @@
       r.mic2Invites = (r.mic2Invites || []).filter(id => id !== me.id);
       r.micQueue = (r.micQueue || []).filter(id => id !== me.id);
       r.mic2UserId = me.id;
-      _broadcastMic2State(r);
+      const m2 = _pushLiveSysMsg(r, `🎤 ${me.displayName} şu anda 2. mikrofonda!`);
+      _broadcastMic2State(r, m2);
       saveState();
       renderLiveRoomModal();
       WebRTCClient.unlockAudio();

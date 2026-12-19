@@ -1562,11 +1562,26 @@
             navigator.mediaDevices.addEventListener('devicechange', async () => {
               try {
                 const changedDevs = await navigator.mediaDevices.enumerateDevices();
-                const wOut = changedDevs.find(d => d.kind === 'audiooutput' && isWiredDevice(d.label));
-                if (wOut && wOut.deviceId && this.selectedOutId !== wOut.deviceId) {
-                  this.wiredHeadphoneMode = true;
-                  this.applyOutputDevice(wOut.deviceId);
-                  if (typeof showToast === 'function') showToast('🎧 Kablolu kulaklık / adaptör algılandı ve ses yönlendirildi!', 'success');
+                const wOut = changedDevs.find(d => d.kind === 'audiooutput' && (isWiredDevice(d.label) || isBtDevice(d.label)));
+                if (wOut && wOut.deviceId) {
+                  if (this.selectedOutId !== wOut.deviceId) {
+                    this.wiredHeadphoneMode = true;
+                    this.applyOutputDevice(wOut.deviceId);
+                    if (typeof showToast === 'function') showToast('🎧 Kulaklık algılandı ve ses kulaklığa yönlendirildi!', 'success');
+                  }
+                } else if (this.wiredHeadphoneMode || this.selectedOutId) {
+                  this.wiredHeadphoneMode = false;
+                  this.selectedOutId = null;
+                  if (activeVoiceRoomId) {
+                    this.monitorEnabled = false;
+                    if (this.micMonitorGain && this.ctx) { try { this.micMonitorGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.02); } catch (me) {} }
+                  }
+                  document.querySelectorAll('audio[id^="rtc_audio_"], #kilabBackingAudio').forEach(a => {
+                    if (typeof a.setSinkId === 'function') a.setSinkId('').catch(() => {});
+                  });
+                  if (this.ctx && typeof this.ctx.setSinkId === 'function') this.ctx.setSinkId('').catch(() => {});
+                  this._activateAudioSession();
+                  if (typeof showToast === 'function') showToast('🔊 Kulaklık çıkarıldı, ses hoparlöre yönlendirildi!', 'info');
                 }
               } catch (de) {}
             });
@@ -2394,10 +2409,12 @@
                   aud.muted = true;
                   const rSrc = ctx.createMediaStreamSource(e.streams[0]);
                   const rGain = ctx.createGain();
-                  rGain.gain.value = 2.1 * (AudioEngine.roomMasterVolume || 1.0);
+                  rGain.gain.value = (activeVoiceRoomId ? 2.45 : 2.1) * (AudioEngine.roomMasterVolume || 1.0);
+                  const rHp = ctx.createBiquadFilter();
+                  rHp.type = 'highpass'; rHp.frequency.value = activeVoiceRoomId ? 120 : 60;
                   const rComp = ctx.createDynamicsCompressor();
-                  rComp.threshold.value = -16; rComp.ratio.value = 3;
-                  rSrc.connect(rGain); rGain.connect(rComp); rComp.connect(ctx.destination);
+                  rComp.threshold.value = -18; rComp.ratio.value = 3.5;
+                  rSrc.connect(rHp); rHp.connect(rGain); rGain.connect(rComp); rComp.connect(ctx.destination);
                   aud._kilabGainNode = rGain;
                 }
               }
@@ -5487,6 +5504,10 @@
       v.seats = v.seats.map(s => s === me.id ? null : s);
       v.seats[idx] = me.id;
       v.updatedAt = Date.now();
+      if (!AudioEngine.wiredHeadphoneMode) {
+        AudioEngine.monitorEnabled = false;
+        if (AudioEngine.micMonitorGain && AudioEngine.ctx) { try { AudioEngine.micMonitorGain.gain.setTargetAtTime(0, AudioEngine.ctx.currentTime, 0.02); } catch (e) {} }
+      }
       WebRTCClient.enableMic();
       syncVoiceSeatServer(vid, 'take', idx);
       renderVoiceRoomModal();
@@ -5501,7 +5522,7 @@
       const targetU = targetUid ? getUser(targetUid) : null;
       if (targetUid !== me.id && targetU && (targetU.isOfficialAdminAccount || targetU.verified === 'black')) { showToast('Resmi Admin hesabı koltuktan kaldırılamaz!', 'error'); return; }
       if (targetUid === v.ownerId && !isOwner) { showToast('Oda sahibini koltuktan kaldıramazsın!', 'error'); return; }
-      if (targetUid === me.id) WebRTCClient.disableMic();
+      if (targetUid === me.id) { WebRTCClient.disableMic(); AudioEngine._activateAudioSession('playback'); }
       v.seats[idx] = null;
       v.updatedAt = Date.now();
       syncVoiceSeatServer(vid, 'leave', idx);

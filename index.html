@@ -1603,8 +1603,8 @@
           this._activateAudioSession('play-and-record');
           const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
           const ns = forWebRTC ? (this.noiseSuppressionEnabled !== false) : !!this.noiseSuppressionEnabled;
-          const useEc = forWebRTC && !this.wiredHeadphoneMode;
-          const useAgc = forWebRTC && !this.wiredHeadphoneMode && ns;
+          const useEc = activeVoiceRoomId ? true : (forWebRTC && !this.wiredHeadphoneMode);
+          const useAgc = activeVoiceRoomId ? true : (forWebRTC && !this.wiredHeadphoneMode && ns);
           const audioConstraints = isIOS
             ? { echoCancellation: useEc, noiseSuppression: ns, autoGainControl: useAgc }
             : { echoCancellation: useEc, noiseSuppression: ns, autoGainControl: useAgc, channelCount: { ideal: 1 }, sampleRate: { ideal: 48000 }, sampleSize: { ideal: 16 } };
@@ -1651,7 +1651,7 @@
                   this.monitorEnabled = true;
                   if (typeof this.syncMonitorButtonUI === 'function') this.syncMonitorButtonUI();
                 }
-                if (activeTrack && typeof activeTrack.applyConstraints === 'function') {
+                if (!activeVoiceRoomId && activeTrack && typeof activeTrack.applyConstraints === 'function') {
                   try { await activeTrack.applyConstraints({ echoCancellation: false, autoGainControl: false, noiseSuppression: ns }); } catch (ce) {}
                 }
               } else if (!this.selectedMicId && isBt(activeLbl)) {
@@ -1740,7 +1740,7 @@
           const useEc = (!!activeLiveRoomId || !!activeVoiceRoomId) && !this.wiredHeadphoneMode;
           for (const tr of this.micStream.getAudioTracks()) {
             if (typeof tr.applyConstraints === 'function') {
-              try { await tr.applyConstraints({ noiseSuppression: this.noiseSuppressionEnabled, echoCancellation: useEc, autoGainControl: useEc && this.noiseSuppressionEnabled }); } catch (e) {}
+              try { await tr.applyConstraints({ noiseSuppression: activeVoiceRoomId ? true : this.noiseSuppressionEnabled, echoCancellation: activeVoiceRoomId ? true : useEc, autoGainControl: activeVoiceRoomId ? true : (useEc && this.noiseSuppressionEnabled) }); } catch (e) {}
             }
           }
         }
@@ -5265,6 +5265,7 @@
       closePerformancePlayerCompletely();
       AudioEngine.applyEffect('flat');
       if (!AudioEngine.wiredHeadphoneMode) { AudioEngine.monitorEnabled = false; if (AudioEngine.micMonitorGain && AudioEngine.ctx) { try { AudioEngine.micMonitorGain.gain.setTargetAtTime(0, AudioEngine.ctx.currentTime, 0.02); } catch (e) {} } }
+      try { if (AudioEngine.micStream) AudioEngine.micStream.getAudioTracks().forEach(tr => { if (tr.applyConstraints) tr.applyConstraints({ echoCancellation: true, noiseSuppression: true, autoGainControl: true }).catch(() => {}); }); } catch (e) {}
       const v = state.voiceRooms.find(x => x.id === vid), me = getCurrentUser();
       if (!me) { showToast('Sesli odalara girmek için kayıt olmalısın!', 'error'); openAuthModal('signup'); return; }
       if (!v) return;
@@ -7819,7 +7820,7 @@
             const ns = AudioEngine.noiseSuppressionEnabled !== false;
             for (const tr of AudioEngine.micStream.getAudioTracks()) {
               if (typeof tr.applyConstraints === 'function') {
-                try { await tr.applyConstraints({ echoCancellation: useEc, noiseSuppression: ns, autoGainControl: useEc && ns }); } catch (e) {}
+                try { await tr.applyConstraints({ echoCancellation: activeVoiceRoomId ? true : useEc, noiseSuppression: activeVoiceRoomId ? true : ns, autoGainControl: activeVoiceRoomId ? true : (useEc && ns) }); } catch (e) {}
               }
             }
           }
